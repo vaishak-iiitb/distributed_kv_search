@@ -13,3 +13,4 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 10:13 | f0c951c | clean | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 16 | Darwin arm64 |
 | 2026-12-12 10:18 | f0c951c | clean | `ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 29 | Linux aarch64 |
 | 2026-12-12 10:22 | f0c951c | clean | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 251 | Linux aarch64 |
+| 2026-12-12 10:41 | 9692c5d | uncommitted changes | `env ASAN_OPTIONS=detect_leaks=0 SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 34 | Darwin arm64 |

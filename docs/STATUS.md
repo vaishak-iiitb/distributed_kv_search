@@ -43,7 +43,14 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
 - `tools/flake_loop.sh` (records to `docs/phase3/flake-loop-log.md`) overlaps with the new `scripts/record_run.sh`. Its one recorded row (2026-10-20, `ea34619`, uncommitted tree, 20 / 20) predates the Bug D fix.
 - Several test binaries leave scratch state (`*.kv/`, `*.log`, `*.state`) in the directory they run in; a lot of it sits untracked at the repo root from earlier runs outside `build/`.
 
-## What this means for the work order
+## Progress by step
+
+| Step | State | Evidence |
+| --- | --- | --- |
+| 0 Baseline | Done | this file, run-records.md, REPO_TREE.md |
+| 1 Bug D | Done. Replayed on the Mac from the pre-fix commit: fail -> fix in 3 pieces -> pass, ending at code identical to `f72d767`. Full suite clean under ASan+UBSan, including the 9 child processes of `multi_shard_test` | [phase3/bug-d-replay.md](phase3/bug-d-replay.md), run-records.md |
+
+## What this means for the work order (written at Step 0)
 
 - **Step 1 (Bug D)** is done in code. What is left is evidence on this machine: show the proof tests failing with the fix reverted (a mutation run), then passing. The 20 / 20 flake loop is already recorded.
 - **Step 2** shrinks to: mutation check for `read_after_failover_test`, register `test_hash_ring` / `test_shard_map`, untrack the scratch files and tighten `.gitignore`. The doc rename is done.

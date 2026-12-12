@@ -146,12 +146,17 @@ Done on Linux (g++ 13) in a sandbox, not on the M1 Mac:
   one in `ClientServer`, one in `RaftTransport`. Nothing in
   `state_machine.cpp`, `rpc.cpp` or `RaftNode`. They are not fixed here.
 
+**Repeated on the M1 Mac (2026-12-12).** The whole fail -> fix -> pass
+sequence was replayed in a worktree at the pre-fix commit `ea34619`, applying
+the fix in three pieces (wire, follower, leader) and recording every test run.
+The result is the same code as `f72d767`. See [bug-d-replay.md](bug-d-replay.md).
+On the fixed code, `multi_shard_test` passed 20 / 20 on macOS and 20 / 20 on
+Linux, and the full suite passed under ASan+UBSan
+([../run-records.md](../run-records.md)).
+
 What this does NOT show: that the race is gone in a live cluster (it was never
-observed live), anything about timing on your Mac, or recovery after a crash.
-The Mac result for `multi_shard_test` is produced by `tools/flake_loop.sh 20
-record`, which appends a row computed from real exit codes to
-`docs/phase3/flake-loop-log.md`. Until that row exists, this document makes no
-claim about the Mac.
+observed live, so there is no live failure to compare against), or anything
+about recovery after a crash.
 
 ## How this was verified
 
