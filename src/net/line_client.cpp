@@ -132,6 +132,17 @@ std::optional<std::string> LineClient::RoundTrip(const std::string& host, int po
             }
         }
     }
+    if (result) {
+        // The exchange is complete: nothing unsent, nothing more to read.
+        // Close with RST instead of FIN so this socket does not sit in
+        // TIME_WAIT for 30 s. One connection per request used to exhaust the
+        // ephemeral ports of a busy client (docs/phase3/line-client-linger.md).
+        // On a failed exchange the normal close is kept.
+        linger lg{};
+        lg.l_onoff = 1;
+        lg.l_linger = 0;
+        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+    }
     ::close(fd);
     return result;
 }

@@ -165,6 +165,13 @@ add_executable(test_shard_map test/unit/sharding/test_shard_map.cpp)
 target_link_libraries(test_shard_map sharding)
 add_test(NAME test_shard_map COMMAND test_shard_map)
 
+add_executable(test_line_client test/unit/net/test_line_client.cpp)
+target_link_libraries(test_line_client net)
+add_test(NAME test_line_client COMMAND test_line_client)
+# Measurement program, not a test: docs/phase3/line-client-linger.md.
+add_executable(time_wait_burst test/repro/time_wait_burst.cpp)
+target_link_libraries(time_wait_burst net)
+
 add_executable(test_raft_group_client test/unit/sharding/test_raft_group_client.cpp)
 target_link_libraries(test_raft_group_client sharding)
 add_test(NAME test_raft_group_client COMMAND test_raft_group_client)

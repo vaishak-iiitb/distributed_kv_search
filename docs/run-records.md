@@ -62,3 +62,6 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 12:49 | b700be4 | uncommitted changes | `./shard_node_test` | 20 | 20 | 0 | 0x20 | 51 | Darwin arm64 |
 | 2026-12-12 12:51 | b700be4 | uncommitted changes | `env SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 102 | Darwin arm64 |
 | 2026-12-12 13:00 | b700be4 | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 380 | Darwin arm64 |
+| 2026-12-12 15:19 | 93a09bd | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 76 | Darwin arm64 |
+| 2026-12-12 15:21 | 93a09bd | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 122 | Darwin arm64 |
+| 2026-12-12 15:21 | 93a09bd | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 4 | Darwin arm64 |
