@@ -18,6 +18,9 @@ patch itself.
 | `readindex-off` | ReadIndex: a leader serves a read once applied, without a majority round. |
 | `readindex-target-off-by-one` | ReadIndex: a read accepts the round already in flight (sent BEFORE it arrived) instead of the next one. |
 | `readindex-no-echo` | ReadIndex: followers do not echo `read_round`, so no read can ever be confirmed (liveness). |
+| `putv-equal-wins` | Flag #3: a PUTV with the SAME version as the stored one also overwrites it (`<=` becomes `<`). |
+| `putv-unconditional` | Flag #3: PUTV ignores versions and always stores (the pre-fix behaviour, inside the state machine). |
+| `publish-no-readback` | Flag #3: `Publish` reports `kOk` as soon as the PUTV commits, without reading back. |
 
 ## Findings
 
@@ -43,6 +46,17 @@ patch itself.
   buffered higher-term messages and step down. So that test is a
   probabilistic, real-process smoke test; the deterministic evidence for
   ReadIndex is the in-process test.
+- Flag #3 (Step 5). `apply_test` catches `putv-equal-wins` and
+  `putv-unconditional` deterministically (1 / 1 each).
+  `metadata_group_test` catches `putv-unconditional` (5 / 5) and
+  `publish-no-readback` (5 / 5). It does NOT catch `putv-equal-wins`
+  (0 / 5). With equal versions overwriting, the last same-version write
+  to apply wins, and every publisher reads back after the writes have
+  applied, so only that one publisher sees its own bytes and the "exactly
+  one winner" check still holds. The equal-version rule is pinned by
+  `apply_test`. `test_metadata_client` (a sequential fake server) does not
+  catch `publish-no-readback` (0 / 1), as expected: without a racing
+  writer, the read-back never changes the answer.
 
 Rows below are appended by scripts/record_run.sh from real exit codes.
 
@@ -57,3 +71,9 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 11:09 | 6982932 | uncommitted changes | `env MUTATION=readindex-target-off-by-one ./read_index_test` | 1 | 0 | 1 | 1x1 | 2 | Darwin arm64 |
 | 2026-12-12 11:10 | 6982932 | uncommitted changes | `env MUTATION=readindex-target-off-by-one ./deposed_leader_read_test` | 10 | 0 | 10 | 1x10 | 40 | Darwin arm64 |
 | 2026-12-12 11:15 | 6982932 | uncommitted changes | `env MUTATION=readindex-no-echo ./deposed_leader_read_test` | 3 | 0 | 3 | 1x3 | 297 | Darwin arm64 |
+| 2026-12-12 12:30 | b40cd8f | uncommitted changes | `env MUTATION=putv-equal-wins ./apply_test` | 1 | 0 | 1 | 1x1 | 1 | Darwin arm64 |
+| 2026-12-12 12:31 | b40cd8f | uncommitted changes | `env MUTATION=putv-equal-wins ./metadata_group_test` | 5 | 5 | 0 | 0x5 | 10 | Darwin arm64 |
+| 2026-12-12 12:31 | b40cd8f | uncommitted changes | `env MUTATION=putv-unconditional ./apply_test` | 1 | 0 | 1 | 1x1 | 0 | Darwin arm64 |
+| 2026-12-12 12:31 | b40cd8f | uncommitted changes | `env MUTATION=putv-unconditional ./metadata_group_test` | 5 | 0 | 5 | 1x5 | 15 | Darwin arm64 |
+| 2026-12-12 12:32 | b40cd8f | uncommitted changes | `env MUTATION=publish-no-readback ./metadata_group_test` | 5 | 0 | 5 | 1x5 | 19 | Darwin arm64 |
+| 2026-12-12 12:32 | b40cd8f | uncommitted changes | `env MUTATION=publish-no-readback ./test_metadata_client` | 1 | 1 | 0 | 0x1 | 2 | Darwin arm64 |

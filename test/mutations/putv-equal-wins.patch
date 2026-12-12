@@ -1,0 +1,13 @@
+diff --git a/src/raft/persistent_node.cpp b/src/raft/persistent_node.cpp
+index 26c3d0c..177b947 100644
+--- a/src/raft/persistent_node.cpp
++++ b/src/raft/persistent_node.cpp
+@@ -60,7 +60,7 @@ void PersistentRaftNode::ApplyPutIfNewer(const Command& cmd) {
+     std::string stored;
+     if (kv_engine_.Get(version_key_for(cmd.key), &stored)) {
+         const std::uint64_t stored_version = std::strtoull(stored.c_str(), nullptr, 10);
+-        if (cmd.version <= stored_version) return;  // not newer: no effect
++        if (cmd.version < stored_version) return;  // not newer: no effect
+     }
+     kv_engine_.Put(cmd.key, cmd.value);
+     kv_engine_.Put(version_key_for(cmd.key), std::to_string(cmd.version));

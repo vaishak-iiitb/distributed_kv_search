@@ -34,3 +34,9 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 12:21 | 8c5753c | uncommitted changes | `./test_wal_stdio` | 20 | 20 | 0 | 0x20 | 82 | Darwin arm64 |
 | 2026-12-12 12:22 | 8c5753c | uncommitted changes | `./test_wal_stdio` | 5 | 0 | 5 | 1x5 | 37 | Darwin arm64 |
 | 2026-12-12 12:24 | d982b82 | uncommitted changes | `./metadata_group_test` | 3 | 0 | 3 | 1x3 | 6 | Darwin arm64 |
+| 2026-12-12 12:33 | b40cd8f | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 81 | Darwin arm64 |
+| 2026-12-12 12:34 | b40cd8f | uncommitted changes | `./test_metadata_client` | 20 | 20 | 0 | 0x20 | 35 | Darwin arm64 |
+| 2026-12-12 12:34 | b40cd8f | uncommitted changes | `./apply_test` | 20 | 20 | 0 | 0x20 | 1 | Darwin arm64 |
+| 2026-12-12 12:34 | b40cd8f | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 4 | Darwin arm64 |
+| 2026-12-12 12:40 | b40cd8f | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 383 | Darwin arm64 |
+| 2026-12-12 12:42 | b40cd8f | uncommitted changes | `env SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 99 | Darwin arm64 |

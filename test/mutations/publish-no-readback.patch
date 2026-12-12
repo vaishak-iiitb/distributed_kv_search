@@ -1,0 +1,13 @@
+diff --git a/src/sharding/metadata_client.cpp b/src/sharding/metadata_client.cpp
+index d285c67..ca405ba 100644
+--- a/src/sharding/metadata_client.cpp
++++ b/src/sharding/metadata_client.cpp
+@@ -108,6 +108,8 @@ MetadataClient::PublishResult MetadataClient::Publish(const std::string& encoded
+         return out;
+     }
+ 
++    out.status = PublishStatus::kOk;  // MUTATION: trust the commit
++    return out;
+     // The write committed, but it may have had no effect. Fetch is a
+     // linearizable read (ReadIndex), so it sees at least our entry's effect.
+     const FetchResult after = Fetch();

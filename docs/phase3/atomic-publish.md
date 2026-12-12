@@ -119,3 +119,6 @@ version next to the old value, and the replay would skip the entry.
   (not script-recorded): v1 published (exit 0), v2 published (0), v1
   again (3, "holds map v2"), vnodes 128 -> 64 (5), one address of shard 1
   changed (5).
+* After the fix, `metadata_group_test` passed 20 / 20 (generated row in
+  run-records.md). Mutation checks are in mutations.md: every mutation of
+  the fix is caught by at least one test.
