@@ -258,3 +258,16 @@ add_test(NAME deposed_leader_process_test COMMAND deposed_leader_process_test)
 add_executable(test_map_update test/unit/sharding/test_map_update.cpp)
 target_link_libraries(test_map_update PRIVATE shard_node)
 add_test(NAME test_map_update COMMAND test_map_update)
+
+# Step 8: linearizability checker (no project dependencies), its validation
+# test, and the command-line tool that checks recorded chaos histories.
+add_library(linearizability test/chaos/linearizability.cpp)
+target_include_directories(linearizability PUBLIC test/chaos)
+add_executable(linearizability_test test/chaos/linearizability_test.cpp)
+target_link_libraries(linearizability_test PRIVATE linearizability)
+add_test(NAME linearizability_test COMMAND linearizability_test)
+add_executable(linearizability_checker test/chaos/linearizability_checker.cpp)
+target_link_libraries(linearizability_checker PRIVATE linearizability)
+add_executable(linearizability_cluster_test test/chaos/linearizability_cluster_test.cpp)
+target_link_libraries(linearizability_cluster_test PRIVATE linearizability sharding raft)
+add_test(NAME linearizability_cluster_test COMMAND linearizability_cluster_test)
