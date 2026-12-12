@@ -52,6 +52,7 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
 | 2 Test suite and docs | Done. `test_hash_ring`/`test_shard_map` registered; scratch files untracked, `.gitignore` covers test leftovers and build dirs; `demo.map` moved to `examples/`. Mutation checks: `read_after_failover_test` catches the pre-fix flag #2 code 20 / 20 but barrier-only removal just 1 / 20, so a deterministic `read_barrier_test` was added (built on a new `RaftNode` fault-injection drop filter). | [mutations.md](mutations.md), run-records.md |
 | 3 ReadIndex (flag B) | Done. A leader serves a read only after a majority answers, in its term, an AppendEntries sent after the read arrived (`read_round` echoed on the wire), and after applying up to the commit index seen at arrival. Before: the partitioned old leader returned the overwritten value in 3 / 3 in-process trials, and 2 / 10 real-process runs. After: 20 / 20 for both, plus 20 / 20 for the 6 other concurrency tests. TSan shows only the known `listen_fd_` races; ASan+UBSan clean. | [phase3/read-consistency.md](phase3/read-consistency.md) section B, mutations.md, run-records.md |
 | 4 Live map refresh | Done. Shard nodes poll the metadata group (default 1 s) and switch to a newer map only if every key keeps its owner and their shard's node list is unchanged; otherwise they keep the current map and log one ERROR line per refused version. `multi_shard_test` phase 3 checks it with real processes under write load. A flake found on the way was ephemeral-port exhaustion in the test client (14.7k TIME_WAIT sockets), not the refresh; after pacing the writer: `multi_shard_test` 20 / 20 (peak 8.6k TIME_WAIT), `shard_node_test` and `test_map_update` 20 / 20 each. TSan shows only the known `listen_fd_` races; ASan+UBSan clean, 0 child reports. | [phase3/live-map-refresh.md](phase3/live-map-refresh.md), run-records.md |
+| Bug F (found in Step 5) | Fixed. `Wal::Append` called `fflush(nullptr)`, which flushed nothing of the fstream-based WAL but locked every stdio FILE, and deadlocked against Raft persistence's fopen/fclose in other threads (`metadata_group_test` hung in a Group destructor). Call removed. `test_wal_stdio`: 0 / 5 before, 20 / 20 after. | [phase1/wal-fflush-deadlock.md](phase1/wal-fflush-deadlock.md), run-records.md |
 | Bug E (found in Step 2) | Fixed. A `GET` whose leader stepped down while it waited was answered from local state (stale). Non-leaders now always redirect. `read_barrier_test`: 0 / 3 before, 20 / 20 after. | [phase3/read-consistency.md](phase3/read-consistency.md) section E |
 
 ## Observations not acted on
@@ -70,6 +71,13 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   ([phase3/live-map-refresh.md](phase3/live-map-refresh.md)). Not changed:
   persistent connections are a client redesign. The Step 9 benchmarks have
   to account for it.
+
+- The storage WAL (`src/storage/wal.cpp`) flushes to the OS but never
+  fsyncs, although its header used to say it did (corrected). A record
+  survives a process crash, not a power loss. Under Raft this is covered:
+  the Raft log is fsync'd and is applied again in full on restart. The
+  standalone Phase 1 server has no such cover. Not changed here: adding
+  fsync is a durability and throughput decision for the benchmarks step.
 
 ## What this means for the work order (written at Step 0)
 

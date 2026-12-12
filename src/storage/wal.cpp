@@ -83,9 +83,16 @@ bool Wal::Append(const std::string& key, const std::string& value,
     return false;
   }
 
-  // This is the actual durability point. Nothing before this line
-  // guarantees the write survives a crash/power loss.
-  std::fflush(nullptr);  // flush C stdio buffers, belt-and-braces
+  // The record is now in the OS page cache: it survives a crash of this
+  // process, but not a power loss or kernel crash, because there is no
+  // fsync here (a known limit; see docs/STATUS.md).
+  //
+  // There used to be a std::fflush(nullptr) here, described as the
+  // durability point. It was not: this WAL writes through an fstream, and
+  // fflush(nullptr) flushes only C stdio FILEs. It did lock every FILE in
+  // the process, and on macOS that deadlocks against other threads that
+  // fopen/fwrite/fclose (raft persistence of another node in the same
+  // process). test_wal_stdio reproduces the hang.
   return true;
 }
 

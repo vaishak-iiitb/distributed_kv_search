@@ -16,9 +16,11 @@ struct WalRecord {
   OpType op_type;
 };
 
-// Append-only, fsync'd log of writes. Every Put/Delete is durably recorded
-// here before being acknowledged to the client — this is the storage
-// engine's entire crash-safety guarantee.
+// Append-only log of writes. Every Put/Delete is written here (flushed to the
+// OS) before being acknowledged. NOT fsync'd: a record survives a crash of
+// the process, but not a power loss or kernel crash. Under Raft that gap is
+// covered by the Raft log, which IS fsync'd and is applied again in full on
+// restart (docs/STATUS.md, "Observations not acted on").
 class Wal {
  public:
   // Opens (or creates) the WAL file at `path` for appending.
@@ -28,7 +30,7 @@ class Wal {
   Wal(const Wal&) = delete;
   Wal& operator=(const Wal&) = delete;
 
-  // Appends one record and fsyncs before returning. Returns false on any
+  // Appends one record and flushes it to the OS (no fsync). Returns false on any
   // I/O failure (caller must NOT acknowledge the client if this fails).
   bool Append(const std::string& key, const std::string& value,
               OpType op_type);
