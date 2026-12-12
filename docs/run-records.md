@@ -65,3 +65,8 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 15:19 | 93a09bd | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 76 | Darwin arm64 |
 | 2026-12-12 15:21 | 93a09bd | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 122 | Darwin arm64 |
 | 2026-12-12 15:21 | 93a09bd | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 4 | Darwin arm64 |
+| 2026-12-12 20:08 | 8c8c6bb | clean | `ctest` | 1 | 1 | 0 | 0x1 | 101 | Darwin arm64 |
+| 2026-12-12 20:10 | 8c8c6bb | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 123 | Darwin arm64 |
+| 2026-12-12 20:10 | 8c8c6bb | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 33 | Darwin arm64 |
+| 2026-12-12 20:11 | 8c8c6bb | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 32 | Darwin arm64 |
+| 2026-12-12 20:17 | 8c8c6bb | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 381 | Darwin arm64 |
