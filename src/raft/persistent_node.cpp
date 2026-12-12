@@ -1,5 +1,7 @@
 #include "raft/persistent_node.h"
 
+#include <cstdlib>
+
 namespace raft {
 
 PersistentRaftNode::PersistentRaftNode(NodeId self_id, std::string state_path,
@@ -42,6 +44,28 @@ bool PersistentRaftNode::PersistNewLogEntries(LogIndex old_log_size) {
     return true;
 }
 
+// Flag #3. A version max-register: the key ends up holding the value with
+// the highest version ever proposed for it, whatever order the entries
+// apply in. That matters here because `last_applied` is not persisted: on
+// restart the WHOLE log is applied again on top of the KV state already on
+// disk. A max-register gives the same result either way; a value-based
+// compare-and-swap would not (docs/phase3/atomic-publish.md has the
+// counterexample).
+//
+// The value is written before the version. A crash between the two leaves
+// the new value with the old version, and the replay on restart applies the
+// entry again and writes both. The other order could leave the new version
+// next to the old value, and the replay would then skip the entry.
+void PersistentRaftNode::ApplyPutIfNewer(const Command& cmd) {
+    std::string stored;
+    if (kv_engine_.Get(version_key_for(cmd.key), &stored)) {
+        const std::uint64_t stored_version = std::strtoull(stored.c_str(), nullptr, 10);
+        if (cmd.version <= stored_version) return;  // not newer: no effect
+    }
+    kv_engine_.Put(cmd.key, cmd.value);
+    kv_engine_.Put(version_key_for(cmd.key), std::to_string(cmd.version));
+}
+
 void PersistentRaftNode::ApplyCommitted(const std::vector<LogEntry>& to_apply) {
     for (const LogEntry& entry : to_apply) {
         if (is_noop_command(entry.command)) continue;  // leader's new-term no-op: nothing to apply
@@ -66,6 +90,8 @@ void PersistentRaftNode::ApplyCommitted(const std::vector<LogEntry>& to_apply) {
 
         if (cmd->type == CommandType::kPut) {
             kv_engine_.Put(cmd->key, cmd->value);
+        } else if (cmd->type == CommandType::kPutIfNewer) {
+            ApplyPutIfNewer(*cmd);
         } else {
             kv_engine_.Delete(cmd->key);
         }
@@ -134,6 +160,19 @@ PersistentRaftNode::DurableProposeResult PersistentRaftNode::ProposeDelete(
     cmd.client_id = client_id;
     cmd.sequence_num = sequence_num;
     cmd.key = key;
+    return Propose(encode_command(cmd));
+}
+
+PersistentRaftNode::DurableProposeResult PersistentRaftNode::ProposePutIfNewer(
+    ClientId client_id, SequenceNum sequence_num, const std::string& key, std::uint64_t version,
+    const std::string& value) {
+    Command cmd;
+    cmd.type = CommandType::kPutIfNewer;
+    cmd.client_id = client_id;
+    cmd.sequence_num = sequence_num;
+    cmd.key = key;
+    cmd.value = value;
+    cmd.version = version;
     return Propose(encode_command(cmd));
 }
 

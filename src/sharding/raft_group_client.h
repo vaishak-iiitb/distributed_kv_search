@@ -65,8 +65,13 @@ public:
 
     Result Put(const std::string& key, const std::string& value);
     Result Delete(const std::string& key);
+    // Flag #3: PUTV. kOk means the conditional put committed; whether it
+    // stored the value (only if `version` beats the stored version) is
+    // decided at apply time, so read the key back to find out.
+    Result PutIfNewer(const std::string& key, std::uint64_t version, const std::string& value);
     // Reads from the node that currently CLAIMS leadership (a LEADER probe
-    // first). Not linearizable — see known flag #2.
+    // first). The server confirms its leadership with a ReadIndex round
+    // before answering (docs/phase3/read-consistency.md, section B).
     Result Get(const std::string& key);
 
     std::uint64_t client_id() const { return client_id_; }

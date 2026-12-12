@@ -97,6 +97,21 @@ bool SameShardMembers(const ShardMap& a, const ShardMap& b, ShardId id) {
   return true;
 }
 
+std::string UnsafeMapChange(const ShardMap& current, const ShardMap& next) {
+  if (!SameKeyOwnership(current, next)) {
+    return "moves keys between shards (vnodes " + std::to_string(current.vnodes) + " -> " +
+           std::to_string(next.vnodes) + ", " + std::to_string(current.shards.size()) + " -> " +
+           std::to_string(next.shards.size()) + " shards) and there is no data migration";
+  }
+  for (const auto& shard : current.shards) {
+    if (!SameShardMembers(current, next, shard.id)) {
+      return "changes the node list of shard " + std::to_string(shard.id) +
+             " (a Raft membership change, which is not supported)";
+    }
+  }
+  return "";
+}
+
 std::shared_ptr<const HashRing> ShardMap::BuildRing() const {
   auto ring = std::make_shared<HashRing>(vnodes);
   for (const auto& s : shards) ring->AddShard(s.id);

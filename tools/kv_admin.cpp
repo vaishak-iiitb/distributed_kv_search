@@ -10,13 +10,20 @@
 // check    parses + validates the map file and prints a summary. Touches no
 //          network: use it before publishing.
 // publish  encodes the map and stores it, but only if its version is strictly
-//          greater than the one already stored. Reads it back to confirm.
+//          greater than the one already stored. The version check runs in the
+//          metadata group's state machine, so racing publishers cannot
+//          overwrite a newer map (flag #3); a read-back decides success.
+//          Refuses a map that would move keys between shards or change a
+//          shard's node list, because shard nodes refuse such maps too
+//          (no data migration, no membership change; live-map-refresh.md).
 // show     fetches the stored map and prints it in map-file format (so the
 //          output can be edited and published again).
 //
 // Exit codes: 0 ok | 1 bad input or corrupt data | 2 usage | 3 conflict
-//             (stale version, or nothing published) | 4 metadata group
-//             unavailable | 5 stored map differs from what was published.
+//             (stale version: the same or a newer version is stored, possibly
+//             by a racing publisher; or nothing published) | 4 metadata group
+//             unavailable (after a publish was sent: outcome unknown, run
+//             show) | 5 refused: the map is unsafe relative to the stored one.
 
 #include <cstdint>
 #include <fstream>
@@ -106,14 +113,33 @@ int RunPublish(const std::vector<Endpoint>& metadata, const std::string& map_fil
     if (const int rc = LoadMapFile(map_file, &map, &encoded)) return rc;
 
     MetadataClient client(metadata);
+
+    // Refuse maps every shard node would refuse (EvaluateMapUpdate). This is
+    // advisory: the stored map can change between this read and the publish,
+    // and the nodes still refuse on their own.
+    const MetadataClient::FetchResult stored = client.Fetch();
+    if (stored.status == MetadataClient::FetchStatus::kOk) {
+        ShardMap current;
+        if (ShardMap::Decode(stored.encoded_map, &current) == sharding::DecodeStatus::kOk &&
+            map.version > current.version) {
+            const std::string unsafe = sharding::UnsafeMapChange(current, map);
+            if (!unsafe.empty()) {
+                std::cerr << "refused: v" << map.version << " " << unsafe
+                          << "; shard nodes would refuse it\n";
+                return 5;
+            }
+        }
+    }
+
     const MetadataClient::PublishResult result = client.Publish(encoded);
     switch (result.status) {
         case MetadataClient::PublishStatus::kOk:
             break;
         case MetadataClient::PublishStatus::kStaleVersion:
-            std::cerr << "refused: the metadata group already holds map v" << result.current_version
-                      << "; this file is v" << map.version
-                      << ". Raise 'version' above " << result.current_version << " and retry.\n";
+            std::cerr << "refused: the metadata group holds map v" << result.current_version
+                      << " (possibly written by a concurrent publisher); this file is v" << map.version
+                      << ". Run 'kv_admin show', raise 'version' above " << result.current_version
+                      << " and retry.\n";
             return 3;
         case MetadataClient::PublishStatus::kMalformed:
             std::cerr << "refused: the map being published has no parsable version\n";
@@ -127,15 +153,6 @@ int RunPublish(const std::vector<Endpoint>& metadata, const std::string& map_fil
             return 4;
     }
 
-    // Publish is read-then-write, not compare-and-swap (known flag #3): read
-    // back to confirm that what is stored is what we wrote.
-    const MetadataClient::FetchResult back = client.Fetch();
-    if (back.status != MetadataClient::FetchStatus::kOk || back.encoded_map != encoded) {
-        std::cerr << "published v" << map.version
-                  << " but the read-back did not match (another publisher racing, or a stale read). "
-                     "Run 'kv_admin show' to see what is stored.\n";
-        return 5;
-    }
     std::cout << "published map v" << map.version << " (" << map.shards.size() << " shard(s), "
               << CountNodes(map) << " node(s)); verified by read-back\n";
     return 0;

@@ -228,6 +228,30 @@ std::string ClientServer::HandleLine(const std::string& line) {
         return NotLeaderResponse();
     }
 
+    // Flag #3: PUTV <client_id> <seq> <key> <version> <value>. A conditional
+    // put that takes effect only if <version> is greater than the version
+    // stored with the key. OK means the entry committed, not that it won;
+    // the client reads the key back.
+    if (verb == "PUTV") {
+        ClientId client_id = 0;
+        SequenceNum sequence_num = 0;
+        std::string key;
+        std::uint64_t version = 0;
+        if (!(iss >> client_id >> sequence_num >> key >> version)) {
+            return "ERROR malformed PUTV\n";
+        }
+        if (const std::string rejection = RejectIfNotOwned(key); !rejection.empty()) {
+            return rejection;
+        }
+        std::string value;
+        std::getline(iss, value);
+        if (!value.empty() && value.front() == ' ') value.erase(0, 1);
+
+        const auto result = node_->ProposePutIfNewerAndWait(client_id, sequence_num, key, version,
+                                                            value, propose_timeout_);
+        return FormatProposeOutcome(result);
+    }
+
     if (verb == "PUT") {
         ClientId client_id = 0;
         SequenceNum sequence_num = 0;

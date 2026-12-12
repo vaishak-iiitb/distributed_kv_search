@@ -1,5 +1,6 @@
 #include "raft/persistent_node.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 
@@ -235,6 +236,88 @@ void test_retried_request_applies_only_once() {
     CHECK(value == "updated");
 }
 
+// Flag #3: kPutIfNewer is a version max-register. Lower and equal versions
+// have no effect, whatever order they arrive in.
+void test_put_if_newer_keeps_highest_version() {
+    const std::string prefix = "apply_test_putv";
+    clean_node_files(prefix + "_n0");
+    clean_node_files(prefix + "_n1");
+
+    raft::PersistentRaftNode leader(0, prefix + "_n0.state", prefix + "_n0.log",
+                                    prefix + "_n0.kv");
+    raft::PersistentRaftNode follower(1, prefix + "_n1.state", prefix + "_n1.log",
+                                      prefix + "_n1.kv");
+    elect_two_node_leader(leader, follower);
+
+    struct Step {
+        std::uint64_t version;
+        const char* value;
+        const char* expect;
+    };
+    const Step steps[] = {
+        {5, "A", "A"},  // nothing stored: applies
+        {3, "B", "A"},  // older: no effect
+        {5, "C", "A"},  // equal: no effect (two publishers of v5 cannot both win)
+        {9, "D", "D"},  // newer: applies
+        {6, "E", "D"},
+    };
+    raft::SequenceNum seq = 1;
+    for (const Step& step : steps) {
+        const auto proposed = leader.ProposePutIfNewer(/*client_id=*/1, seq++, "k", step.version, step.value);
+        CHECK(proposed.persisted && proposed.result.accepted);
+        relay_append_entries(proposed.result.to_send, leader, follower);
+        std::string value;
+        CHECK(leader.Get("k", &value));
+        CHECK(value == step.expect);
+    }
+    std::string version;
+    CHECK(leader.Get(raft::version_key_for("k"), &version));
+    CHECK(version == "9");
+}
+
+// The reason for a max-register and not compare-and-swap. last_applied is
+// not persisted, so after a restart the WHOLE log is applied again on top of
+// the KV state already on disk. The result must not change.
+void test_put_if_newer_survives_full_log_replay() {
+    const std::string prefix = "apply_test_putv_replay";
+    clean_node_files(prefix + "_n0");
+    clean_node_files(prefix + "_n1");
+
+    const std::uint64_t versions[] = {5, 3, 9, 6};
+    const char* values[] = {"A", "B", "C", "D"};
+    {
+        raft::PersistentRaftNode leader(0, prefix + "_n0.state", prefix + "_n0.log",
+                                        prefix + "_n0.kv");
+        raft::PersistentRaftNode follower(1, prefix + "_n1.state", prefix + "_n1.log",
+                                          prefix + "_n1.kv");
+        elect_two_node_leader(leader, follower);
+        for (int i = 0; i < 4; ++i) {
+            const auto p = leader.ProposePutIfNewer(1, static_cast<raft::SequenceNum>(i + 1), "k",
+                                                    versions[i], values[i]);
+            relay_append_entries(p.result.to_send, leader, follower);
+        }
+        std::string value;
+        CHECK(leader.Get("k", &value) && value == "C");
+    }
+
+    // Restart both. Their KV state already says C@9; the log still holds all
+    // four entries, and committing a new-term entry applies all of them again.
+    raft::PersistentRaftNode leader(0, prefix + "_n0.state", prefix + "_n0.log", prefix + "_n0.kv");
+    raft::PersistentRaftNode follower(1, prefix + "_n1.state", prefix + "_n1.log",
+                                      prefix + "_n1.kv");
+    CHECK(leader.state().commit_index == 0);
+    elect_two_node_leader(leader, follower);
+    const auto marker = leader.ProposePut(/*client_id=*/2, 1, "marker", "m");
+    const auto replay = relay_append_entries(marker.result.to_send, leader, follower);
+    CHECK(replay.result.to_apply.size() == 5);  // the 4 old entries, then the marker
+
+    std::string value;
+    CHECK(leader.Get("k", &value));
+    CHECK(value == "C");
+    CHECK(leader.Get(raft::version_key_for("k"), &value));
+    CHECK(value == "9");
+}
+
 }  // namespace
 
 int main() {
@@ -242,6 +325,8 @@ int main() {
     test_delete_removes_value_once_applied();
     test_applied_data_survives_restart_independently_of_raft_state();
     test_retried_request_applies_only_once();
+    test_put_if_newer_keeps_highest_version();
+    test_put_if_newer_survives_full_log_replay();
 
     if (g_failures == 0) {
         std::printf("apply_test: all checks passed\n");

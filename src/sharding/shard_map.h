@@ -49,4 +49,10 @@ bool SameKeyOwnership(const ShardMap& a, const ShardMap& b);
 // there are no Raft membership changes, so anything else is unsupported.
 bool SameShardMembers(const ShardMap& a, const ShardMap& b, ShardId id);
 
+// Why EVERY shard node would refuse `next` as a successor of `current`, or ""
+// if none would: it moves keys (SameKeyOwnership) or changes some shard's
+// node list (SameShardMembers). Used by kv_admin publish to refuse such maps
+// before they reach the metadata group.
+std::string UnsafeMapChange(const ShardMap& current, const ShardMap& next);
+
 }  // namespace sharding

@@ -72,6 +72,12 @@ public:
                                         Duration timeout);
     ProposeWaitResult ProposeDeleteAndWait(ClientId client_id, SequenceNum sequence_num,
                                            const std::string& key, Duration timeout);
+    // Flag #3: `committed` means the entry is in the log for good, NOT that
+    // the value was stored. That is decided when the entry applies (only a
+    // greater version is stored); read the key back to find out.
+    ProposeWaitResult ProposePutIfNewerAndWait(ClientId client_id, SequenceNum sequence_num,
+                                               const std::string& key, std::uint64_t version,
+                                               const std::string& value, Duration timeout);
 
     bool Get(const std::string& key, std::string* out_value);
 

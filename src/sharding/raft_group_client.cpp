@@ -134,6 +134,17 @@ RaftGroupClient::Result RaftGroupClient::Put(const std::string& key, const std::
                      " " + value);
 }
 
+RaftGroupClient::Result RaftGroupClient::PutIfNewer(const std::string& key, std::uint64_t version,
+                                                   const std::string& value) {
+    if (!KeyIsValid(key)) return {Status::kError, "", "invalid key (empty or contains whitespace)"};
+    if (!ValueIsValid(value)) return {Status::kError, "", "invalid value (contains a newline)"};
+
+    std::lock_guard<std::mutex> lock(mu_);
+    const std::uint64_t seq = next_seq_++;
+    return SendWrite("PUTV " + std::to_string(client_id_) + " " + std::to_string(seq) + " " + key +
+                     " " + std::to_string(version) + " " + value);
+}
+
 RaftGroupClient::Result RaftGroupClient::Delete(const std::string& key) {
     if (!KeyIsValid(key)) return {Status::kError, "", "invalid key (empty or contains whitespace)"};
 

@@ -112,7 +112,7 @@ void test_decode_invalid_type_byte_is_nullopt() {
     cmd.key = "a";
     cmd.value = "b";
     std::string bytes = raft::encode_command(cmd);
-    bytes[0] = static_cast<char>(99);  // neither kPut(0) nor kDelete(1)
+    bytes[0] = static_cast<char>(99);  // not kPut(0), kDelete(1) or kPutIfNewer(2)
     CHECK(!raft::decode_command(bytes).has_value());
 }
 
@@ -141,6 +141,62 @@ void test_decode_trailing_garbage_is_nullopt() {
     CHECK(!raft::decode_command(bytes).has_value());
 }
 
+// Flag #3.
+void test_roundtrip_put_if_newer_carries_version() {
+    raft::Command cmd;
+    cmd.type = raft::CommandType::kPutIfNewer;
+    cmd.client_id = 7;
+    cmd.sequence_num = 3;
+    cmd.key = "shardmap";
+    cmd.value = "SM1;v=42";
+    cmd.version = 0x0102030405060708ULL;  // every byte distinct: catches byte-order slips
+
+    const auto decoded = raft::decode_command(raft::encode_command(cmd));
+    CHECK(decoded.has_value());
+    CHECK(decoded->type == raft::CommandType::kPutIfNewer);
+    CHECK(decoded->client_id == 7 && decoded->sequence_num == 3);
+    CHECK(decoded->key == "shardmap" && decoded->value == "SM1;v=42");
+    CHECK(decoded->version == 0x0102030405060708ULL);
+}
+
+// kPut/kDelete must encode exactly as before kPutIfNewer existed, so log
+// entries written by older builds still decode: 1 type + 8 client + 8 seq +
+// 4 + key + 4 + value, and no version even if the field is set.
+void test_put_and_delete_layout_unchanged() {
+    raft::Command cmd;
+    cmd.type = raft::CommandType::kPut;
+    cmd.client_id = 1;
+    cmd.sequence_num = 1;
+    cmd.key = "ab";
+    cmd.value = "xyz";
+    cmd.version = 99;  // ignored for kPut
+    CHECK(raft::encode_command(cmd).size() == 1 + 8 + 8 + 4 + 2 + 4 + 3);
+    const auto decoded = raft::decode_command(raft::encode_command(cmd));
+    CHECK(decoded.has_value() && decoded->version == 0);
+
+    cmd.type = raft::CommandType::kPutIfNewer;
+    CHECK(raft::encode_command(cmd).size() == 1 + 8 + 8 + 4 + 2 + 4 + 3 + 8);
+}
+
+void test_put_if_newer_missing_version_is_nullopt() {
+    raft::Command cmd;
+    cmd.type = raft::CommandType::kPutIfNewer;
+    cmd.client_id = 1;
+    cmd.sequence_num = 1;
+    cmd.key = "a";
+    cmd.value = "b";
+    cmd.version = 5;
+    std::string bytes = raft::encode_command(cmd);
+    for (int cut = 1; cut <= 8; ++cut) {
+        CHECK(!raft::decode_command(bytes.substr(0, bytes.size() - cut)).has_value());
+    }
+    // A kPut's bytes relabelled as kPutIfNewer lack the version: rejected.
+    cmd.type = raft::CommandType::kPut;
+    std::string put_bytes = raft::encode_command(cmd);
+    put_bytes[0] = static_cast<char>(raft::CommandType::kPutIfNewer);
+    CHECK(!raft::decode_command(put_bytes).has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -154,6 +210,10 @@ int main() {
     test_decode_invalid_type_byte_is_nullopt();
     test_decode_truncated_key_length_bomb_is_nullopt();
     test_decode_trailing_garbage_is_nullopt();
+
+    test_roundtrip_put_if_newer_carries_version();
+    test_put_and_delete_layout_unchanged();
+    test_put_if_newer_missing_version_is_nullopt();
 
     if (g_failures == 0) {
         std::printf("command_test: all checks passed\n");

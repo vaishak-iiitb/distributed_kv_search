@@ -9,6 +9,11 @@ namespace raft {
 enum class CommandType : std::uint8_t {
     kPut = 0,
     kDelete = 1,
+    // Flag #3: store `value` under `key` only if `version` is greater than
+    // the version stored with the key (or the key has none). A version
+    // max-register, used by the metadata group for the shard map. See
+    // docs/phase3/atomic-publish.md for why this and not compare-and-swap.
+    kPutIfNewer = 2,
 };
 
 using ClientId = std::uint64_t;
@@ -25,7 +30,14 @@ struct Command {
 
     std::string key;
     std::string value;  // unused for kDelete
+
+    std::uint64_t version = 0;  // kPutIfNewer only; not encoded for other types
 };
+
+// Where a kPutIfNewer key's version is stored in the KVEngine. The suffix
+// contains a space, and ClientServer splits keys on whitespace, so no client
+// key can collide with it.
+inline std::string version_key_for(const std::string& key) { return key + " @version"; }
 
 // Flag #2 fix: the entry a new leader appends at the start of its term. It is
 // NOT a client command. Raft only lets a leader treat older entries as

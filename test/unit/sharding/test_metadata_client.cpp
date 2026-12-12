@@ -1,6 +1,8 @@
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 #include "fake_line_server.h"
@@ -38,10 +40,11 @@ RaftGroupClientOptions FastOptions() {
 }
 
 // A one-key in-memory stand-in for a metadata group's leader, speaking the
-// real ClientServer line protocol (LEADER / GET / PUT).
+// real ClientServer line protocol (LEADER / GET / PUT / PUTV).
 struct FakeMetadataLeader {
     std::mutex mu;
     std::map<std::string, std::string> store;
+    std::map<std::string, std::uint64_t> versions;
 
     std::optional<std::string> Handle(const std::string& line) {
         std::lock_guard<std::mutex> lock(mu);
@@ -57,6 +60,23 @@ struct FakeMetadataLeader {
             std::size_t p3 = line.find(' ', p2 + 1);
             store[line.substr(p2 + 1, p3 - p2 - 1)] = line.substr(p3 + 1);
             return "OK";
+        }
+        if (line.rfind("PUTV ", 0) == 0) {
+            // PUTV <cid> <seq> <key> <version> <value...>: stores only if the
+            // version beats the stored one, like the real state machine.
+            std::istringstream in(line.substr(5));
+            std::string cid, seq, key;
+            std::uint64_t version = 0;
+            in >> cid >> seq >> key >> version;
+            std::string value;
+            std::getline(in, value);
+            if (!value.empty() && value.front() == ' ') value.erase(0, 1);
+            const auto it = versions.find(key);
+            if (it == versions.end() || version > it->second) {
+                store[key] = value;
+                versions[key] = version;
+            }
+            return "OK";  // committed; the effect is learned by reading back
         }
         return "ERROR unknown command";
     }

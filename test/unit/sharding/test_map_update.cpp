@@ -146,6 +146,38 @@ void test_accepted_maps_really_keep_every_key_owner() {
 
 }  // namespace
 
+// kv_admin publish refuses (exit 5) exactly the maps EVERY node refuses.
+void test_unsafe_map_change_matches_what_nodes_refuse() {
+    const ShardMap base = Base();
+    ShardMap bump = base;
+    bump.version = 6;
+    CHECK(sharding::UnsafeMapChange(base, bump).empty());
+
+    ShardMap vn = bump;
+    vn.vnodes = 128;
+    CHECK(sharding::UnsafeMapChange(base, vn).find("moves keys") != std::string::npos);
+
+    ShardMap more = bump;
+    more.shards.push_back(sharding::ShardInfo{3, {{"10.0.0.1:9030", "10.0.0.1:9130"}}});
+    CHECK(sharding::UnsafeMapChange(base, more).find("moves keys") != std::string::npos);
+
+    ShardMap moved = bump;
+    moved.shards[2].nodes[1].client_addr = "10.0.0.9:9121";
+    CHECK(sharding::UnsafeMapChange(base, moved).find("shard 2") != std::string::npos);
+
+    // Agreement with the per-node rule: a map UnsafeMapChange accepts is
+    // accepted by every node, and one it refuses is refused by at least the
+    // nodes of the affected shard.
+    for (const ShardMap* m : {&bump, &vn, &more, &moved}) {
+        const bool safe = sharding::UnsafeMapChange(base, *m).empty();
+        bool all_accept = true;
+        for (const auto& shard : base.shards) {
+            all_accept = all_accept && EvaluateMapUpdate(base, *m, shard.id).decision == MapUpdateDecision::kAccept;
+        }
+        CHECK(safe == all_accept);
+    }
+}
+
 int main() {
     test_older_or_equal_version_is_ignored();
     test_pure_version_bump_is_accepted();
@@ -157,6 +189,7 @@ int main() {
     test_adding_or_removing_another_shard_is_refused();
     test_invalid_map_is_refused();
     test_accepted_maps_really_keep_every_key_owner();
+    test_unsafe_map_change_matches_what_nodes_refuse();
     if (g_failures == 0) {
         std::printf("test_map_update: all checks passed\n");
         return 0;

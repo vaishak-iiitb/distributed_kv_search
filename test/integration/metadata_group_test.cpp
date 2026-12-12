@@ -2,6 +2,7 @@
 // ClientServer; MetadataClient talks to it exactly as it would to any shard.
 // These tests prove that claim with real Raft, real sockets, real disk.
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -13,9 +14,11 @@
 #include <thread>
 #include <vector>
 
+#include "net/line_client.h"
 #include "raft/client_server.h"
 #include "raft/raft_node.h"
 #include "sharding/metadata_client.h"
+#include "sharding/raft_group_client.h"
 
 namespace {
 
@@ -42,6 +45,13 @@ bool WaitUntil(const std::function<bool()>& predicate, std::chrono::milliseconds
 // A plausible encoded map; only its version matters to MetadataClient.
 std::string FakeMap(std::uint64_t version) {
     return "SM1;v=" + std::to_string(version) + ";vn=64;s=0@127.0.0.1:1/127.0.0.1:2;ck=00";
+}
+
+// Same version, different bytes: what two operators racing to publish
+// "their" v5 would send.
+std::string FakeMapVariant(std::uint64_t version, int variant) {
+    return "SM1;v=" + std::to_string(version) + ";vn=64;s=0@127.0.0.1:" + std::to_string(1000 + variant) +
+           "/127.0.0.1:2;ck=00";
 }
 
 // One 3-node Raft group, each node with its own ClientServer.
@@ -247,10 +257,189 @@ void test_publish_survives_leader_loss() {
 
 }  // namespace
 
+
+// Flag #3. Publish used to be a read (Fetch) followed by an unconditional
+// write, so publishers racing between the two steps all "won": each one
+// overwrote the others, and an older version could overwrite a newer one.
+// Now the version check happens inside the replicated state machine (PUTV,
+// a version max-register), and Publish reports kOk only if a read-back
+// shows its own bytes are stored.
+void test_concurrent_publishers_have_exactly_one_winner() {
+    Group group("meta_test_race", 36000, 36010);
+    CHECK(group.AllStarted());
+    CHECK(group.WaitForLeader());
+    {
+        MetadataClient first(group.EndpointsStartingAt(0));
+        CHECK(first.Publish(FakeMap(1)).status == MetadataClient::PublishStatus::kOk);
+    }
+
+    constexpr int kThreads = 8;
+    constexpr int kRounds = 5;
+    for (int round = 0; round < kRounds; ++round) {
+        // (a) Everyone publishes the SAME version with different bytes.
+        // Round r uses v(1000r+2) for (a) and v(1000r+100)..v(1000r+107) for
+        // (b), so every round starts above everything published before it.
+        const std::uint64_t version = 1000 * static_cast<std::uint64_t>(round) + 2;
+        std::atomic<bool> go{false};
+        std::vector<MetadataClient::PublishResult> results(kThreads);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&, t] {
+                MetadataClient client(group.EndpointsStartingAt(static_cast<std::size_t>(t) % 3));
+                while (!go.load()) std::this_thread::yield();
+                results[t] = client.Publish(FakeMapVariant(version, t));
+            });
+        }
+        go.store(true);
+        for (auto& th : threads) th.join();
+
+        int winners = 0;
+        int winner = -1;
+        for (int t = 0; t < kThreads; ++t) {
+            if (results[t].status == MetadataClient::PublishStatus::kOk) {
+                ++winners;
+                winner = t;
+            } else {
+                CHECK(results[t].status == MetadataClient::PublishStatus::kStaleVersion);
+                CHECK(results[t].current_version == version);
+            }
+        }
+        if (winners != 1) {
+            std::fprintf(stderr, "round %d: %d publishers of v%llu reported success\n", round, winners,
+                         static_cast<unsigned long long>(version));
+        }
+        CHECK(winners == 1);
+        MetadataClient reader(group.EndpointsStartingAt(0));
+        const auto stored = reader.Fetch();
+        CHECK(stored.status == MetadataClient::FetchStatus::kOk);
+        if (winner >= 0) CHECK(stored.encoded_map == FakeMapVariant(version, winner));
+
+        // (b) Different versions at once: the highest must end up stored,
+        // whatever order the writes commit in. A slow publisher of a lower
+        // version must never overwrite it.
+        const std::uint64_t base = 1000 * static_cast<std::uint64_t>(round) + 100;
+        std::atomic<bool> go2{false};
+        std::vector<std::thread> threads2;
+        std::vector<MetadataClient::PublishResult> results2(kThreads);
+        for (int t = 0; t < kThreads; ++t) {
+            threads2.emplace_back([&, t] {
+                MetadataClient client(group.EndpointsStartingAt(static_cast<std::size_t>(t) % 3));
+                while (!go2.load()) std::this_thread::yield();
+                results2[t] = client.Publish(FakeMap(base + static_cast<std::uint64_t>(t)));
+            });
+        }
+        go2.store(true);
+        for (auto& th : threads2) th.join();
+        const auto top = reader.Fetch();
+        CHECK(top.status == MetadataClient::FetchStatus::kOk);
+        CHECK(top.version == base + kThreads - 1);
+        CHECK(results2[kThreads - 1].status == MetadataClient::PublishStatus::kOk);
+        if (top.version != base + kThreads - 1) {
+            std::fprintf(stderr, "round %d: v%llu stored after racing v%llu..v%llu\n", round,
+                         static_cast<unsigned long long>(top.version),
+                         static_cast<unsigned long long>(base),
+                         static_cast<unsigned long long>(base + kThreads - 1));
+        }
+    }
+}
+
+
+// Flag #1. Apply-time dedup drops any entry whose sequence number is not
+// above the last one applied for its client_id. That is only correct if a
+// client_id never has two requests in flight: otherwise seq 6 can commit
+// before seq 5, and seq 5 is then dropped as a "duplicate" although the
+// client was told OK. RaftGroupClient enforces one in-flight request by
+// holding its mutex for the whole operation, so threads may share one.
+// (The group here is an ordinary Raft group; nothing is metadata-specific.)
+int CountLostWrites(const std::vector<std::vector<std::string>>& acked_keys, sharding::RaftGroupClient& reader) {
+    int lost = 0;
+    for (const auto& keys : acked_keys) {
+        for (const auto& key : keys) {
+            const auto r = reader.Get(key);
+            if (r.status != sharding::RaftGroupClient::Status::kOk || r.value != "v-" + key) ++lost;
+        }
+    }
+    return lost;
+}
+
+void test_threads_sharing_one_client_lose_no_writes() {
+    Group group("meta_test_shared_client", 36100, 36110);
+    CHECK(group.AllStarted());
+    CHECK(group.WaitForLeader());
+    sharding::RaftGroupClient shared(group.EndpointsStartingAt(0));
+
+    constexpr int kThreads = 8;
+    constexpr int kPerThread = 40;
+    std::vector<std::vector<std::string>> acked(kThreads);
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < kPerThread; ++i) {
+                const std::string key = "s" + std::to_string(t) + "-" + std::to_string(i);
+                if (shared.Put(key, "v-" + key).status == sharding::RaftGroupClient::Status::kOk) {
+                    acked[t].push_back(key);
+                } else {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    CHECK(failures.load() == 0);
+    const int lost = CountLostWrites(acked, shared);
+    if (lost != 0) std::fprintf(stderr, "shared client: %d acknowledged writes lost\n", lost);
+    CHECK(lost == 0);
+}
+
+// What the mutex prevents, shown on the wire: the same workload, but each
+// thread sends its PUT lines straight to the leader with sequence numbers
+// taken IN ORDER from one shared counter, several requests in flight at once.
+// That is a RaftGroupClient without its mutex. Entries can reach the log out
+// of sequence order, and apply-time dedup then drops writes that were
+// acknowledged with OK. The test prints the count; it does not CHECK it,
+// because how many are lost depends on scheduling.
+void test_one_client_id_with_concurrent_requests_can_lose_writes() {
+    Group group("meta_test_same_id", 36200, 36210);
+    CHECK(group.AllStarted());
+    CHECK(group.WaitForLeader());
+    const auto leader = group.Leader();
+    CHECK(leader.has_value());
+    if (!leader) return;
+    const sharding::Endpoint target = group.EndpointsStartingAt(*leader).front();
+
+    constexpr int kThreads = 8;
+    constexpr int kPerThread = 40;
+    std::atomic<std::uint64_t> next_seq{1};
+    std::vector<std::vector<std::string>> acked(kThreads);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < kPerThread; ++i) {
+                const std::string key = "d" + std::to_string(t) + "-" + std::to_string(i);
+                const std::uint64_t seq = next_seq.fetch_add(1);
+                const auto reply = net::LineClient::RoundTrip(
+                    target.host, target.port, "PUT 4242 " + std::to_string(seq) + " " + key + " v-" + key, 3000);
+                if (reply && *reply == "OK") acked[t].push_back(key);
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    sharding::RaftGroupClient reader(group.EndpointsStartingAt(0));
+    int total = 0;
+    for (const auto& keys : acked) total += static_cast<int>(keys.size());
+    const int lost = CountLostWrites(acked, reader);
+    std::printf("one client_id, %d requests in flight: %d of %d acknowledged writes lost\n", kThreads,
+                lost, total);
+}
+
 int main() {
     test_publish_fetch_and_replication();
     test_client_that_contacts_a_follower_first_still_succeeds();
     test_publish_survives_leader_loss();
+    test_concurrent_publishers_have_exactly_one_winner();
+    test_threads_sharing_one_client_lose_no_writes();
+    test_one_client_id_with_concurrent_requests_can_lose_writes();
 
     if (g_failures == 0) {
         std::printf("metadata_group_test: all checks passed\n");

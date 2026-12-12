@@ -75,8 +75,9 @@ MetadataClient::PublishResult MetadataClient::Publish(const std::string& encoded
         return out;
     }
 
-    // Read-modify-write: this read and the write below are two separate
-    // Raft operations with nothing holding the key in between (flag #3).
+    // A cheap early answer for the common case (someone already published
+    // this version or a newer one). It is NOT what makes publishing safe:
+    // another publisher can still write between this read and our write.
     const FetchResult current = Fetch();
     switch (current.status) {
         case FetchStatus::kUnavailable:
@@ -98,13 +99,30 @@ MetadataClient::PublishResult MetadataClient::Publish(const std::string& encoded
             break;
     }
 
-    const auto put = group_.Put(kShardMapKey, encoded_map);
-    if (put.status == RaftGroupClient::Status::kOk) {
+    // What makes it safe (flag #3): the version comparison runs inside the
+    // state machine, at apply time, in log order, on every replica.
+    const auto put = group_.PutIfNewer(kShardMapKey, new_version, encoded_map);
+    if (put.status != RaftGroupClient::Status::kOk) {
+        out.status = PublishStatus::kUnavailable;
+        out.detail = put.detail;
+        return out;
+    }
+
+    // The write committed, but it may have had no effect. Fetch is a
+    // linearizable read (ReadIndex), so it sees at least our entry's effect.
+    const FetchResult after = Fetch();
+    if (after.status == FetchStatus::kOk && after.encoded_map == encoded_map) {
         out.status = PublishStatus::kOk;
         return out;
     }
+    if (after.status == FetchStatus::kOk && after.version >= new_version) {
+        out.status = PublishStatus::kStaleVersion;  // lost a race to the same or a newer version
+        out.current_version = after.version;
+        return out;
+    }
     out.status = PublishStatus::kUnavailable;
-    out.detail = put.detail;
+    out.detail = "write committed but the read-back failed (" + after.detail +
+                 "); fetch the map to see whether it was stored";
     return out;
 }
 

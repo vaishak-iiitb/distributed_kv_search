@@ -43,12 +43,21 @@ public:
     // meaningful on a node that has just become leader.
     DurableProposeResult ProposeNoop();
 
+    // Flag #3: a conditional put, decided at APPLY time on every replica:
+    // stores `value` only if `version` is greater than the version stored
+    // with `key`. Whether it took effect is not reported here (it is not
+    // known until the entry applies); callers read the key back.
+    DurableProposeResult ProposePutIfNewer(ClientId client_id, SequenceNum sequence_num,
+                                           const std::string& key, std::uint64_t version,
+                                           const std::string& value);
+
     bool Get(const std::string& key, std::string* out_value);
 
 private:
     bool PersistTermVoteIfChanged(Term old_term, std::optional<NodeId> old_voted_for);
     bool PersistNewLogEntries(LogIndex old_log_size);
     void ApplyCommitted(const std::vector<LogEntry>& to_apply);
+    void ApplyPutIfNewer(const Command& cmd);
 
     RaftState state_;
     TermVoteStore term_store_;

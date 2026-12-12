@@ -44,6 +44,9 @@ std::string encode_command(const Command& cmd) {
     out.append(cmd.key);
     write_u32(out, static_cast<std::uint32_t>(cmd.value.size()));
     out.append(cmd.value);
+    // Only kPutIfNewer carries a version, so kPut/kDelete encode exactly as
+    // before and logs written by older builds still decode.
+    if (cmd.type == CommandType::kPutIfNewer) write_u64(out, cmd.version);
     return out;
 }
 
@@ -52,7 +55,8 @@ std::optional<Command> decode_command(const std::string& bytes) {
 
     const auto type_byte = static_cast<unsigned char>(bytes[0]);
     if (type_byte != static_cast<unsigned char>(CommandType::kPut) &&
-        type_byte != static_cast<unsigned char>(CommandType::kDelete)) {
+        type_byte != static_cast<unsigned char>(CommandType::kDelete) &&
+        type_byte != static_cast<unsigned char>(CommandType::kPutIfNewer)) {
         return std::nullopt;
     }
 
@@ -76,6 +80,12 @@ std::optional<Command> decode_command(const std::string& bytes) {
     std::string value = bytes.substr(pos, value_len);
     pos += value_len;
 
+    std::uint64_t version = 0;
+    if (type_byte == static_cast<unsigned char>(CommandType::kPutIfNewer) &&
+        !read_u64(bytes, pos, version)) {
+        return std::nullopt;
+    }
+
     if (pos != bytes.size()) return std::nullopt;
 
     Command cmd;
@@ -84,6 +94,7 @@ std::optional<Command> decode_command(const std::string& bytes) {
     cmd.sequence_num = sequence_num;
     cmd.key = std::move(key);
     cmd.value = std::move(value);
+    cmd.version = version;
     return cmd;
 }
 

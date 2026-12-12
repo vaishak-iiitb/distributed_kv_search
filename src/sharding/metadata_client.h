@@ -41,9 +41,13 @@ public:
     };
 
     // Stores `encoded_map` iff its version is STRICTLY greater than the
-    // stored one (or nothing is stored yet). This is a read-then-write, NOT
-    // an atomic compare-and-swap: two publishers racing can both pass the
-    // check (known flag #3 — documented, not fixed).
+    // stored one (or nothing is stored yet). Flag #3 fix: the comparison
+    // happens inside the replicated state machine (PUTV, a version
+    // max-register), so racing publishers cannot overwrite a newer map, and
+    // a read-back decides the result: kOk only if OUR bytes are stored,
+    // kStaleVersion if a map with the same or a higher version won.
+    // kUnavailable after the write was sent means the outcome is unknown;
+    // Fetch to see what is stored. docs/phase3/atomic-publish.md.
     PublishResult Publish(const std::string& encoded_map);
 
     enum class FetchStatus {

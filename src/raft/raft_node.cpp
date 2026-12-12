@@ -384,6 +384,32 @@ RaftNode::ProposeWaitResult RaftNode::ProposePutAndWait(ClientId client_id,
     return WaitForCommit(proposed_term, proposed_index, timeout, std::move(durable));
 }
 
+RaftNode::ProposeWaitResult RaftNode::ProposePutIfNewerAndWait(ClientId client_id,
+                                                                 SequenceNum sequence_num,
+                                                                 const std::string& key,
+                                                                 std::uint64_t version,
+                                                                 const std::string& value,
+                                                                 Duration timeout) {
+    PersistentRaftNode::DurableProposeResult durable;
+    Term proposed_term = 0;
+    LogIndex proposed_index = 0;
+    {
+        std::lock_guard<std::mutex> lock(node_mutex_);
+        durable = node_.ProposePutIfNewer(client_id, sequence_num, key, version, value);
+        if (!durable.persisted || !durable.result.accepted) {
+            ProposeWaitResult result;
+            result.durable = std::move(durable);
+            return result;
+        }
+        proposed_term = node_.state().current_term;
+        proposed_index = durable.result.index;
+        state_changed_cv_.notify_all();
+    }
+    DispatchAndSend(durable.result.to_send);
+
+    return WaitForCommit(proposed_term, proposed_index, timeout, std::move(durable));
+}
+
 RaftNode::ProposeWaitResult RaftNode::ProposeDeleteAndWait(ClientId client_id,
                                                             SequenceNum sequence_num,
                                                             const std::string& key,
