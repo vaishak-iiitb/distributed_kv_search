@@ -35,13 +35,17 @@ case "$runs" in
 esac
 [ "$runs" -ge 1 ] || { echo "runs must be at least 1" >&2; exit 2; }
 
-root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# The commit recorded is that of the repo (or worktree) the command runs in.
+# If it runs outside any repo (e.g. a build dir in /tmp), fall back to the
+# repo this script lives in, so the row never says "unknown".
+root="$(git rev-parse --show-toplevel 2>/dev/null ||
+        git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || pwd)"
 logdir="${RECORD_LOG_DIR:-$root/build/run-logs}"
 mkdir -p "$logdir" || exit 2
 
 # A name for this batch's log files, e.g. multi_shard_test-20261212T101500.
 cmdname="$(basename "$1")"
-stamp="$(date -u +%Y%m%dT%H%M%S)"
+stamp="$(date -u +%Y%m%dT%H%M%S)-$$"   # pid: two batches in one second must not share logs
 
 pass=0
 fail=0
