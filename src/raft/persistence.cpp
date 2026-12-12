@@ -1,6 +1,8 @@
 #include "raft/persistence.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <fstream>
 
 #if !defined(_WIN32)
@@ -47,11 +49,31 @@ bool ReadU64LE(std::istream& in, std::uint64_t& out) {
     return true;
 }
 
+// Benchmark ablation ONLY (docs/benchmarks.md, "fsync off"). With
+// KV_UNSAFE_NO_FSYNC=1 in the environment, Raft persistence skips fsync and
+// a crash or power loss can lose acknowledged writes and votes, which breaks
+// Raft's safety. Read once per process; announced on stderr so a run with it
+// can't pass unnoticed. Never set it outside a benchmark.
+bool UnsafeNoFsync() {
+    static const bool unsafe = [] {
+        const char* v = std::getenv("KV_UNSAFE_NO_FSYNC");
+        const bool on = v != nullptr && std::string(v) == "1";
+        if (on) {
+            std::fprintf(stderr,
+                         "WARNING: KV_UNSAFE_NO_FSYNC=1: Raft state and log are NOT fsync'd. "
+                         "Benchmark ablation only; acknowledged writes can be lost.\n");
+        }
+        return on;
+    }();
+    return unsafe;
+}
+
 bool FsyncPath(const std::string& path) {
 #if defined(_WIN32)
     (void)path;
     return true;
 #else
+    if (UnsafeNoFsync()) return true;
     FILE* f = std::fopen(path.c_str(), "rb+");
     if (!f) return false;
     const bool ok = (std::fflush(f) == 0) && (::fsync(fileno(f)) == 0);

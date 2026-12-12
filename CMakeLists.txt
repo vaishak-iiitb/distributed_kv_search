@@ -297,3 +297,10 @@ add_executable(node_kill test/chaos/node_kill.cpp)
 target_include_directories(node_kill PRIVATE test/integration)
 target_link_libraries(node_kill PRIVATE linearizability sharding raft)
 add_dependencies(node_kill kv_metadata_server)
+
+# Step 9: closed-loop benchmark. Not in ctest; scripts/run_bench.sh runs the
+# matrix and docs/benchmarks.md is generated from its CSV.
+add_executable(kv_bench bench/benchmark_main.cpp)
+target_include_directories(kv_bench PRIVATE test/integration)
+target_link_libraries(kv_bench PRIVATE sharding raft storage)
+add_dependencies(kv_bench kv_metadata_server kv_shard_server)
