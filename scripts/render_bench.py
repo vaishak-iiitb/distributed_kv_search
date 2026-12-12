@@ -46,7 +46,7 @@ def load(path):
 def cells(rows):
     groups = defaultdict(list)
     for r in rows:
-        key = (r["config"], r["workload"], r["dist"], r["fsync"])
+        key = (r["config"], r["workload"], r["dist"], r["fsync"], int(r["threads"]))
         groups[key].append(r)
     out = {}
     for key, rs in groups.items():
@@ -69,6 +69,36 @@ def cells(rows):
     return out
 
 
+def compare(a, b, a_name, b_name):
+    """One sentence comparing two cells' throughput, honest about overlap."""
+    ratio = b["mean"] / a["mean"] if a["mean"] else float("nan")
+    if a["max"] >= b["min"] and b["max"] >= a["min"]:
+        return (f"The min-max ranges overlap ({fmt_ops(a['min'])}-{fmt_ops(a['max'])} vs "
+                f"{fmt_ops(b['min'])}-{fmt_ops(b['max'])} ops/s), so the {ratio:.1f}x difference of the means "
+                f"is within run-to-run noise on this machine: {b_name} is not shown to be faster than {a_name}.")
+    return (f"{b_name} ran at {ratio:.1f}x the throughput of {a_name} (means of {b['n']} and {a['n']} runs; "
+            f"the min-max ranges do not overlap).")
+
+
+def drift(rows):
+    """Per run index: the median over cells of (this run's ops/s / the cell's mean)."""
+    by_cell = defaultdict(list)
+    for r in rows:
+        by_cell[(r["config"], r["workload"], r["dist"], r["fsync"], r["threads"])].append(r)
+    ratios = defaultdict(list)
+    for rs in by_cell.values():
+        mean = statistics.mean(float(r["ops_per_sec"]) for r in rs)
+        if not mean:
+            continue
+        for r in rs:
+            ratios[int(r["run"])].append(float(r["ops_per_sec"]) / mean)
+    lines = ["| run (round) | cells | median of run / cell mean | lowest | highest |", "| --- | --- | --- | --- | --- |"]
+    for run in sorted(ratios):
+        v = ratios[run]
+        lines.append(f"| {run} | {len(v)} | {statistics.median(v):.2f} | {min(v):.2f} | {max(v):.2f} |")
+    return "\n".join(lines)
+
+
 def fmt_ops(x):
     return f"{x:,.0f}"
 
@@ -79,18 +109,18 @@ def fmt_us(x):
 
 def ordered(keys):
     return sorted(keys, key=lambda k: (CONFIG_ORDER.index(k[0]) if k[0] in CONFIG_ORDER else 99,
-                                       ["r100", "r50", "r0"].index(k[1]), k[2], k[3]))
+                                       ["r100", "r50", "r0"].index(k[1]), k[2], k[3], k[4]))
 
 
 def table(stats, keys):
     lines = [
-        "| config | workload | dist | fsync | runs | ops/s mean | sd | CV | min-max | p50 | p99 | p99.9 | errors |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| config | workload | dist | fsync | threads | runs | ops/s mean | sd | CV | min-max | p50 | p99 | p99.9 | errors |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for k in ordered(keys):
         s = stats[k]
         lines.append(
-            f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {s['n']} | {fmt_ops(s['mean'])} | {fmt_ops(s['sd'])} | "
+            f"| {k[0]} | {k[1]} | {k[2]} | {k[3]} | {k[4]} | {s['n']} | {fmt_ops(s['mean'])} | {fmt_ops(s['sd'])} | "
             f"{s['cv']:.1f}% | {fmt_ops(s['min'])}-{fmt_ops(s['max'])} | {fmt_us(s['p50'])} | "
             f"{fmt_us(s['p99'])} | {fmt_us(s['p999'])} | {s['errors']} |")
     return "\n".join(lines)
@@ -107,7 +137,7 @@ def style(ax):
     ax.set_axisbelow(True)
 
 
-def grouped_chart(stats, configs, metric, ylabel, path, title):
+def grouped_chart(stats, configs, threads, metric, ylabel, path, title):
     """Small multiples, one panel per workload; bars = uniform / zipf."""
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.8), sharey=True)
     width = 0.38
@@ -117,7 +147,7 @@ def grouped_chart(stats, configs, metric, ylabel, path, title):
         for i, dist in enumerate(["uniform", "zipf"]):
             vals, lo, hi = [], [], []
             for c in configs:
-                s = stats.get((c, workload, dist, "on"))
+                s = stats.get((c, workload, dist, "on", threads))
                 if s is None:
                     vals.append(float("nan"))
                     lo.append(0)
@@ -142,6 +172,10 @@ def grouped_chart(stats, configs, metric, ylabel, path, title):
         ax.set_xticks(xs)
         ax.set_xticklabels([c for c in configs], rotation=0, fontsize=8, color=TEXT)
         ax.set_title(WORKLOAD_LABEL[workload], fontsize=10, color=TEXT)
+    # Log axis floor: one decade-step below the smallest bar, not wherever
+    # matplotlib's autoscale lands.
+    smallest = min((b.get_height() for ax in axes for b in ax.patches if b.get_height() > 0), default=1)
+    axes[0].set_ylim(bottom=10 ** math.floor(math.log10(smallest * 0.5)))
     axes[0].set_ylabel(ylabel, color=TEXT, fontsize=9)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper right", ncol=2, frameon=False, fontsize=9, labelcolor=TEXT)
@@ -174,16 +208,20 @@ def main():
     vsize = sorted({r["value_size"] for r in rows})
     seeds = sorted({int(r["seed"]) for r in rows})
 
+    # The main matrix's thread count: the most common one in the CSV.
+    T = statistics.mode(int(r["threads"]) for r in rows)
     main_configs = [c for c in ["engine", "raft3", "raft5", "sharded"] if any(k[0] == c for k in stats)]
     rel = os.path.relpath(chart_dir, os.path.dirname(md_path))
-    grouped_chart(stats, main_configs, "ops", "ops/s (log scale)", os.path.join(chart_dir, "throughput.png"),
+    grouped_chart(stats, main_configs, T, "ops", "ops/s (log scale)", os.path.join(chart_dir, "throughput.png"),
                   "Throughput, mean of runs (whiskers: min-max)")
-    grouped_chart(stats, main_configs, "p99", "p99 latency, ms (log scale)", os.path.join(chart_dir, "p99.png"),
+    grouped_chart(stats, main_configs, T, "p99", "p99 latency, ms (log scale)", os.path.join(chart_dir, "p99.png"),
                   "p99 latency, median of runs")
 
-    main_keys = [k for k in stats if k[0] in main_configs and k[3] == "on"]
-    ri_keys = [k for k in stats if k[0] in ("inproc-readindex", "inproc-local")]
-    fs_keys = [k for k in stats if k[0] == "raft3" and k[1] == "r0" and k[2] == "uniform"]
+    main_keys = [k for k in stats if k[0] in main_configs and k[3] == "on" and k[4] == T]
+    ri_keys = [k for k in stats if k[0] in ("inproc-readindex", "inproc-local") and k[4] == T]
+    fs_keys = [k for k in stats if k[0] == "raft3" and k[1] == "r0" and k[2] == "uniform" and k[4] == T]
+    scale_keys = [k for k in stats if k[0] in ("raft3", "sharded") and k[1] == "r50" and k[2] == "uniform"
+                  and k[3] == "on" and any(j[4] != T for j in stats if j[0] == k[0] and j[1] == "r50")]
 
     out = []
     out.append("# Benchmarks\n")
@@ -192,7 +230,8 @@ def main():
     out.append("## Setup\n")
     out.append(f"- Machine: {', '.join(machines)}; {', '.join(cpus)} hardware threads")
     out.append(f"- Build: {', '.join(builds)}; commit {', '.join(commits)}")
-    out.append(f"- Closed loop: {', '.join(threads)} client threads, one request outstanding per thread")
+    out.append(f"- Closed loop: {T} client threads (the scaling section also uses "
+               f"{', '.join(t for t in threads if int(t) != T) or 'no other count'}), one request outstanding per thread")
     out.append(f"- {', '.join(seconds)} s measured per run after {', '.join(warmups)} s warm-up (warm-up "
                "operations are not counted)")
     out.append(f"- {', '.join(keys)} keys (`key%08d`), {', '.join(vsize)}-byte values, all written once before "
@@ -230,12 +269,11 @@ def main():
                    "(a deposed leader would serve stale data) and is measured only to price ReadIndex. No "
                    "client TCP hop in either.\n")
         out.append(table(stats, ri_keys) + "\n")
-        a = stats.get(("inproc-readindex", "r100", "uniform", "on"))
-        b = stats.get(("inproc-local", "r100", "uniform", "on"))
+        a = stats.get(("inproc-readindex", "r100", "uniform", "on", T))
+        b = stats.get(("inproc-local", "r100", "uniform", "on", T))
         if a and b and a["mean"] > 0:
-            out.append(f"Local reads ran at {b['mean'] / a['mean']:.1f}x the throughput of ReadIndex reads "
-                       f"(means of {a['n']} and {b['n']} runs); median p50 {fmt_us(a['p50'])} vs "
-                       f"{fmt_us(b['p50'])}.\n")
+            out.append(compare(a, b, "ReadIndex reads", "Local reads") +
+                       f" Median p50: {fmt_us(a['p50'])} with ReadIndex, {fmt_us(b['p50'])} local.\n")
 
     if len(fs_keys) > 1:
         out.append("## fsync ablation (UNSAFE configuration, for measurement only)\n")
@@ -246,12 +284,38 @@ def main():
                    "drive's own cache to stable storage (that takes `F_FULLFSYNC`, which this code does not "
                    "use), so even `fsync on` here is weaker than a power-loss guarantee.\n")
         out.append(table(stats, fs_keys) + "\n")
-        on = stats.get(("raft3", "r0", "uniform", "on"))
-        off = stats.get(("raft3", "r0", "uniform", "off"))
+        on = stats.get(("raft3", "r0", "uniform", "on", T))
+        off = stats.get(("raft3", "r0", "uniform", "off", T))
         if on and off and on["mean"] > 0:
-            out.append(f"Without fsync: {off['mean'] / on['mean']:.1f}x the write throughput; median p50 "
-                       f"{fmt_us(on['p50'])} with fsync vs {fmt_us(off['p50'])} without.\n")
+            out.append(compare(on, off, "fsync on", "fsync off") +
+                       f" Median p50: {fmt_us(on['p50'])} with fsync, {fmt_us(off['p50'])} without.\n")
 
+    if scale_keys:
+        out.append("## Does sharding scale? (more client threads)\n")
+        out.append("A closed loop cannot go faster than threads / latency (Little's law): with "
+                   f"{T} threads and about 1 ms per request, any configuration tops out near "
+                   f"{T * 1000:,} ops/s, so the main matrix cannot show sharding's benefit. These cells repeat "
+                   "`raft3` and `sharded` at 50% read / 50% write with more threads. One Raft group "
+                   "serves every request on its leader's 4-thread client pool; three shards have three "
+                   "leaders.\n")
+        out.append(table(stats, scale_keys) + "\n")
+        for c in ("raft3", "sharded"):
+            lo = stats.get((c, "r50", "uniform", "on", T))
+            hi_t = max((k[4] for k in scale_keys if k[0] == c), default=None)
+            hi = stats.get((c, "r50", "uniform", "on", hi_t)) if hi_t else None
+            if lo and hi and hi_t != T:
+                out.append(f"- `{c}`, {T} -> {hi_t} threads: " + compare(lo, hi, f"{T} threads", f"{hi_t} threads"))
+        r = stats.get(("raft3", "r50", "uniform", "on", max((k[4] for k in scale_keys), default=T)))
+        sh = stats.get(("sharded", "r50", "uniform", "on", max((k[4] for k in scale_keys), default=T)))
+        if r and sh:
+            out.append(f"- At {max(k[4] for k in scale_keys)} threads, `raft3` vs `sharded`: "
+                       + compare(r, sh, "one Raft group", "three shards"))
+        out.append("")
+    out.append("## Drift of the machine between rounds\n")
+    out.append("Each round runs every cell once, in the same order, so a round that is slow everywhere points "
+               "at the machine (background work, heat), not at a configuration. A value below 1 means that "
+               "round was slower than the cell's mean.\n")
+    out.append(drift(rows) + "\n")
     out.append("## Reading these numbers\n")
     out.append("- CV is the run-to-run coefficient of variation of ops/s. A cell with a high CV is "
                "sensitive to what else the machine was doing; compare cells only when the gap is well "
