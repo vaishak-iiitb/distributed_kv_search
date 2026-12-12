@@ -26,7 +26,7 @@
 //
 // Output in <out_dir>: history.txt (checker input), nemesis.log (what was
 // done when), summary.txt. Exit: 0 linearizable, 1 NOT linearizable,
-// 2 setup failure, 3 checker gave no verdict.
+// 2 setup failure, 3 no verdict (checker budget, or too few definite ops).
 
 #include <unistd.h>
 
@@ -349,8 +349,11 @@ int main(int argc, char** argv) {
     history.WriteTo(out_dir + "/history.txt", header);
 
     const lin::Verdict v = lin::Check(ops);
-    const char* verdict =
-        v.unknown ? "UNKNOWN (search budget exhausted)" : (v.linearizable ? "linearizable" : "NOT LINEARIZABLE");
+    const bool inconclusive = v.linearizable && chaos::TooFewDefinite(ops.size(), ambiguous);
+    const char* verdict = v.unknown        ? "UNKNOWN (search budget exhausted)"
+                          : !v.linearizable ? "NOT LINEARIZABLE"
+                          : inconclusive    ? "INCONCLUSIVE (too few definite operations)"
+                                            : "linearizable";
     std::ofstream summary(out_dir + "/summary.txt");
     char text[400];
     std::snprintf(text, sizeof text,
@@ -362,6 +365,6 @@ int main(int argc, char** argv) {
     std::fputs(text, stdout);
     if (!v.linearizable && !v.unknown) std::fputs(v.explanation.c_str(), stdout);
     fs::remove_all(data_dir, ec);
-    if (v.unknown) return 3;
+    if (v.unknown || inconclusive) return 3;
     return v.linearizable ? 0 : 1;
 }

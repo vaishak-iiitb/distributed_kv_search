@@ -31,6 +31,17 @@ inline std::int64_t NowNs() {
         .count();
 }
 
+// A history in which few operations have a definite outcome proves little:
+// a run where every operation timed out is trivially linearizable. That is
+// how Bug G hid (docs/phase3/transport-starvation.md): two chaos seeds
+// reported "linearizable" with 160/160 and 164/164 ambiguous operations.
+// Such a run is reported INCONCLUSIVE (exit 3), never as a pass. A
+// violation is still a violation however few operations there are.
+inline bool TooFewDefinite(std::size_t ops, std::size_t ambiguous) {
+    const std::size_t definite = ops - ambiguous;
+    return definite < 100 || definite * 4 < ops;
+}
+
 class History {
 public:
     using Status = sharding::RaftGroupClient::Status;

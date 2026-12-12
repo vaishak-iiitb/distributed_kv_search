@@ -21,7 +21,8 @@
 // not thread or process interleavings.
 //
 // Output in <out_dir>: history.txt, nemesis.log, summary.txt, logs/.
-// Exit: 0 linearizable, 1 NOT linearizable, 2 setup failure, 3 no verdict.
+// Exit: 0 linearizable, 1 NOT linearizable, 2 setup failure, 3 no verdict
+// (checker budget, or too few definite operations: chaos::TooFewDefinite).
 
 #include <unistd.h>
 
@@ -212,8 +213,11 @@ int main(int argc, char** argv) {
     history.WriteTo(out_dir + "/history.txt", header);
 
     const lin::Verdict v = lin::Check(ops);
-    const char* verdict =
-        v.unknown ? "UNKNOWN (search budget exhausted)" : (v.linearizable ? "linearizable" : "NOT LINEARIZABLE");
+    const bool inconclusive = v.linearizable && chaos::TooFewDefinite(ops.size(), ambiguous);
+    const char* verdict = v.unknown        ? "UNKNOWN (search budget exhausted)"
+                          : !v.linearizable ? "NOT LINEARIZABLE"
+                          : inconclusive    ? "INCONCLUSIVE (too few definite operations)"
+                                            : "linearizable";
     char text[300];
     std::snprintf(text, sizeof text, "node_kill seed=%llu duration=%ds faults=%d ops=%zu ambiguous=%zu -> %s\n",
                   static_cast<unsigned long long>(seed), duration_s, faults, ops.size(), ambiguous, verdict);
@@ -221,6 +225,6 @@ int main(int argc, char** argv) {
     std::fputs(text, stdout);
     if (!v.linearizable && !v.unknown) std::fputs(v.explanation.c_str(), stdout);
     fs::remove_all(data_dir, ec);
-    if (v.unknown) return 3;
+    if (v.unknown || inconclusive) return 3;
     return v.linearizable ? 0 : 1;
 }

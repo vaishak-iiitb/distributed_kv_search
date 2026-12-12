@@ -91,6 +91,72 @@ v2; a client reads at the old leader) and checks the history.
 * With `test/mutations/readindex-off.patch` the old leader returns v1, and
   the checker rejects the history in 5 / 5 runs (mutations.md).
 
+## What the campaigns found
+
+The first campaign (seeds 1-5 × 120 s, commit 542e435, the first rows of
+[chaos-results.md](chaos-results.md)) found a real bug, though not in the
+form of a violation:
+
+* `node_kill` exited 2 in 4 of 5 seeds. The 5-node group never accepted a
+  write.
+* `network_partition` said "linearizable" every time, but in two seeds every
+  operation was ambiguous (160/160, 164/164).
+
+The cause was **Bug G**: a node with 4 connected peers had all 4 transport
+pool threads blocked reading, so it could not send anything. Every 5-node
+group was affected, and no earlier test ran one
+([phase3/transport-starvation.md](phase3/transport-starvation.md)). Building
+the benchmark then found **Bug H**, an AppendEntries storm under concurrent
+writes ([phase3/append-storm.md](phase3/append-storm.md)).
+
+The second campaign (same seeds, commit 2d03112, after both fixes): all 10
+runs linearizable. Each network_partition run made 15,387-19,877 operations
+through 38-41 faults, with 0 ambiguous. Each node_kill run made
+13,489-19,110 operations through 38-43 faults, with 0-68 ambiguous.
+
+Why network_partition has no ambiguous operations: `RaftGroupClient`
+retries a timed-out request at the next leader with the same (client_id,
+sequence number), and the server's de-duplication makes the retry
+exactly-once. An operation stays ambiguous only when the chaos client's
+overall timeout (4 s) runs out. That takes a long majority loss, such as
+`node_kill`'s `kill-majority` fault. The in-process faults are held for at
+most 3 s, and leader elections here take a fraction of a second.
+
+**A vacuous run is no longer a pass.** The first campaign's all-ambiguous
+histories were accepted because a history in which nothing succeeds is
+trivially linearizable. Both tests now report
+`INCONCLUSIVE (too few definite operations)` and exit 3 when fewer than 100
+operations, or fewer than a quarter of them, had a definite outcome
+(`chaos::TooFewDefinite` in `history.h`).
+
+Checked by hand, both ways (output lines copied from the programs):
+
+```
+guard on 542e435 (before Bug G): network_partition seed=3 duration=60s skew=1 faults=21 ops=104 ambiguous=104 -> INCONCLUSIVE (too few definite operations)   exit 3
+guard on current code:           network_partition seed=3 duration=60s skew=1 faults=21 ops=10494 ambiguous=0 -> linearizable   exit 0
+                                 node_kill seed=3 duration=60s faults=20 ops=10230 ambiguous=4 -> linearizable   exit 0
+```
+
+## How sensitive the chaos tests are (mutation results)
+
+`test/mutations/readindex-off.patch` (a leader serves reads from local state,
+with no ReadIndex round) was run against both chaos tests, 2 × 60 s each
+([mutations.md](mutations.md)):
+
+| mutant | `linearizability_cluster_test` | `network_partition` | `node_kill` |
+| --- | --- | --- | --- |
+| readindex-off | killed 5 / 5 | survived 2 / 2 | survived 2 / 2 |
+
+The two chaos tests did NOT catch this mutant, at either commit. A stale read
+from a deposed leader needs four things at once: a client still talking to
+the old leader, during the short time before it steps down, about a key
+another client has just changed through the new leader, and a read of that
+key. Random faults and 40 keys rarely line that up. The targeted cluster
+test builds exactly that situation and catches the mutant every time. So the
+chaos tests are evidence against gross failures (lost or resurrected writes,
+divergent logs, stuck groups), not proof that subtle read anomalies are
+absent.
+
 ## What a "linearizable" verdict means
 
 Only that THIS history has a legal order. It does not show that every
