@@ -57,6 +57,16 @@ patch itself.
   `apply_test`. `test_metadata_client` (a sequential fake server) does not
   catch `publish-no-readback` (0 / 1), as expected: without a racing
   writer, the read-back never changes the answer.
+- Step 8. `linearizability_cluster_test` catches `readindex-off` (5 / 5):
+  the checker rejects the history in which the deposed leader returns v1.
+- Step 7. The chaos tests do NOT catch `readindex-off`: `network_partition`
+  and `node_kill` passed 2 / 2 runs each at 542e435 and again at 2d03112.
+  The 542e435 rows are additionally void, because Bug G (5-node groups going
+  mute) made those runs nearly or fully vacuous
+  ([phase3/transport-starvation.md](phase3/transport-starvation.md)). The
+  2d03112 runs made about 8-10k operations each and still did not hit the
+  deposed-leader window. Random faults are a weak detector for this anomaly
+  ([chaos.md](chaos.md)).
 
 Rows below are appended by scripts/record_run.sh from real exit codes.
 

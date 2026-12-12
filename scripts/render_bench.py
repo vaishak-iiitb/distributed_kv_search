@@ -292,9 +292,9 @@ def main():
 
     if scale_keys:
         out.append("## Does sharding scale? (more client threads)\n")
-        out.append("A closed loop cannot go faster than threads / latency (Little's law): with "
-                   f"{T} threads and about 1 ms per request, any configuration tops out near "
-                   f"{T * 1000:,} ops/s, so the main matrix cannot show sharding's benefit. These cells repeat "
+        out.append("A closed loop cannot go faster than threads / mean latency (Little's law). With "
+                   f"{T} threads and requests that take around a millisecond, the main matrix is capped "
+                   "near that limit by its own clients, so it cannot show what sharding adds. These cells repeat "
                    "`raft3` and `sharded` at 50% read / 50% write with more threads. One Raft group "
                    "serves every request on its leader's 4-thread client pool; three shards have three "
                    "leaders.\n")
