@@ -41,6 +41,7 @@ src/raft/command.cpp
 src/raft/raft_transport.cpp
 src/raft/raft_node.cpp
 src/raft/client_server.cpp
+src/raft/read_index.cpp
 )
 target_include_directories(raft PUBLIC src)
 target_link_libraries(raft PUBLIC net storage Threads::Threads)
@@ -232,3 +233,18 @@ add_test(NAME ack_match_index_test COMMAND ack_match_index_test)
 add_executable(read_barrier_test test/integration/read_barrier_test.cpp)
 target_link_libraries(read_barrier_test PRIVATE raft sharding)
 add_test(NAME read_barrier_test COMMAND read_barrier_test)
+
+# ---- Step 3: ReadIndex (flag B: deposed leaders must not serve reads) ----
+# See docs/phase3/read-consistency.md, section B.
+add_executable(read_index_test test/unit/raft/read_index_test.cpp)
+target_link_libraries(read_index_test PRIVATE raft)
+add_test(NAME read_index_test COMMAND read_index_test)
+
+add_executable(deposed_leader_read_test test/integration/deposed_leader_read_test.cpp)
+target_link_libraries(deposed_leader_read_test PRIVATE raft sharding)
+add_test(NAME deposed_leader_read_test COMMAND deposed_leader_read_test)
+
+add_executable(deposed_leader_process_test test/integration/deposed_leader_process_test.cpp)
+target_link_libraries(deposed_leader_process_test PRIVATE sharding)
+add_dependencies(deposed_leader_process_test kv_metadata_server)
+add_test(NAME deposed_leader_process_test COMMAND deposed_leader_process_test)

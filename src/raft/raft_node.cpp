@@ -69,6 +69,15 @@ bool RaftNode::ShouldDrop(NodeId peer, const Message& message, bool outgoing) {
 
 void RaftNode::SendTo(NodeId to, const Message& message) {
     if (ShouldDrop(to, message, /*outgoing=*/true)) return;  // fault injection
+    // ReadIndex: every AppendEntries carries the round current at SEND time.
+    // A reply to it was therefore produced after the round started, which is
+    // after every read waiting for that round arrived (raft/read_index.h).
+    if (const auto* req = std::get_if<AppendEntriesRequest>(&message)) {
+        AppendEntriesRequest stamped = *req;
+        stamped.read_round = read_round_stamp_.load();
+        transport_.Send(to, stamped);
+        return;
+    }
     transport_.Send(to, message);
 }
 
@@ -160,6 +169,7 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
 
     HandleResult result;
     HandleResult noop_to_send;
+    std::vector<std::pair<NodeId, AppendEntriesRequest>> read_round_to_send;
     bool ok = false;
     {
         std::lock_guard<std::mutex> lock(node_mutex_);
@@ -169,9 +179,26 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
         }
         ResetElectionTimerIfWarranted(durable.result);
         UpdateKnownLeader(event, durable.result);
-        // Flag #2 fix: a new leader immediately appends an entry of its own
-        // term so that older entries can become committed and applied.
-        if (durable.result.became_leader) noop_to_send = AppendLeaderNoopLocked();
+        if (durable.result.became_leader) {
+            // ReadIndex: acks from earlier terms prove nothing about this one.
+            read_rounds_.ResetAcks();
+            // Flag #2 fix: a new leader immediately appends an entry of its
+            // own term so that older entries can become committed and applied.
+            noop_to_send = AppendLeaderNoopLocked();
+        }
+        // ReadIndex: any reply in our CURRENT term (success or not) shows the
+        // follower had not moved to a later term when it answered.
+        if (const auto* ack = std::get_if<Received<AppendEntriesResponse>>(&event)) {
+            const RaftState& st = node_.state();
+            if (st.role == Role::kLeader && ack->message.term == st.current_term) {
+                read_rounds_.OnAck(from, ack->message.read_round);
+                // Batching: reads that queued behind a round now confirmed
+                // share one broadcast of the next round.
+                if (read_rounds_.ShouldBroadcast(cluster_size_, /*force=*/false)) {
+                    read_round_to_send = StartReadRoundLocked();
+                }
+            }
+        }
         result = durable.result;
         ok = true;
         state_changed_cv_.notify_all();  // Step 9c — see design notes §3.2
@@ -179,6 +206,7 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
     if (ok) {
         DispatchAndSend(result);
         DispatchAndSend(noop_to_send);
+        for (const auto& [peer_id, req] : read_round_to_send) SendTo(peer_id, req);
     }
 }
 
@@ -190,6 +218,17 @@ HandleResult RaftNode::AppendLeaderNoopLocked() {
     barrier_term_ = node_.state().current_term;
     barrier_index_ = noop.result.index;
     return noop.result.to_send;
+}
+
+std::vector<std::pair<NodeId, AppendEntriesRequest>> RaftNode::StartReadRoundLocked() {
+    read_round_stamp_ = read_rounds_.StartBroadcast();
+    std::vector<std::pair<NodeId, AppendEntriesRequest>> out;
+    for (const auto& [peer_id, addr] : config_.peers) {
+        (void)addr;
+        out.emplace_back(peer_id, BuildHeartbeatFor(peer_id));
+    }
+    last_heartbeat_sent_ = Clock::now();  // this broadcast is a heartbeat too
+    return out;
 }
 
 bool RaftNode::ReadBarrierPassedLocked() const {
@@ -212,6 +251,12 @@ void RaftNode::DrivingLoop() {
             std::lock_guard<std::mutex> lock(node_mutex_);
             if (node_.state().role == Role::kLeader) {
                 if (now - last_heartbeat_sent_ >= config_.heartbeat_interval) {
+                    // ReadIndex: if reads wait for a round not yet sent (the
+                    // previous one's acks may have been lost), this heartbeat
+                    // starts it.
+                    if (read_rounds_.ShouldBroadcast(cluster_size_, /*force=*/true)) {
+                        read_round_stamp_ = read_rounds_.StartBroadcast();
+                    }
                     for (const auto& [peer_id, addr] : config_.peers) {
                         (void)addr;
                         heartbeats.emplace_back(peer_id, BuildHeartbeatFor(peer_id));
@@ -370,8 +415,11 @@ bool RaftNode::Get(const std::string& key, std::string* out_value) {
 
 RaftNode::ReadResult RaftNode::GetFromLeader(const std::string& key, Duration timeout) {
     ReadResult out;
+    const TimePoint deadline = Clock::now() + timeout;
     std::unique_lock<std::mutex> lock(node_mutex_);
-    state_changed_cv_.wait_for(lock, timeout, [&] {
+
+    // 1. Flag #2: wait until this leader's election no-op is applied.
+    state_changed_cv_.wait_until(lock, deadline, [&] {
         return !running_.load() || node_.state().role != Role::kLeader || ReadBarrierPassedLocked();
     });
     if (!running_.load() || node_.state().role != Role::kLeader) {
@@ -382,6 +430,41 @@ RaftNode::ReadResult RaftNode::GetFromLeader(const std::string& key, Duration ti
         out.status = ReadStatus::kNotReady;
         return out;
     }
+
+    // 2. ReadIndex: remember the commit index now, then get this term's
+    // leadership confirmed by a majority with a round started after now.
+    const Term read_term = node_.state().current_term;
+    const LogIndex read_index = node_.state().commit_index;
+    const std::uint64_t target_round = read_rounds_.RequestRound();
+    if (read_rounds_.ShouldBroadcast(cluster_size_, /*force=*/false)) {
+        const auto to_send = StartReadRoundLocked();
+        lock.unlock();
+        for (const auto& [peer_id, req] : to_send) SendTo(peer_id, req);
+        lock.lock();
+    }
+    // Otherwise a round is in flight; this read rides on the next one, sent
+    // when that one is confirmed (OnMessage) or by the heartbeat tick.
+
+    const auto still_leader = [&] {
+        return running_.load() && node_.state().role == Role::kLeader &&
+               node_.state().current_term == read_term;
+    };
+    const auto safe_to_read = [&] {
+        return read_rounds_.Confirmed(cluster_size_) >= target_round &&
+               node_.state().last_applied >= read_index;
+    };
+    state_changed_cv_.wait_until(lock, deadline, [&] { return !still_leader() || safe_to_read(); });
+    if (!still_leader()) {
+        out.status = ReadStatus::kNotLeader;
+        return out;
+    }
+    if (!safe_to_read()) {
+        out.status = ReadStatus::kNotReady;
+        return out;
+    }
+
+    // 3. Serve from the local state machine, which now holds every write
+    // acknowledged before the read arrived.
     std::string value;
     if (node_.Get(key, &value)) {
         out.status = ReadStatus::kFound;

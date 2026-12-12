@@ -10,10 +10,13 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "raft/election_timer.h"
 #include "raft/persistent_node.h"
 #include "raft/raft_transport.h"
+#include "raft/read_index.h"
 
 namespace raft {
 
@@ -72,15 +75,18 @@ public:
 
     bool Get(const std::string& key, std::string* out_value);
 
-    // Flag #2 fix. A read the LEADER may serve: it waits (up to `timeout`)
-    // until this leader has committed and applied the no-op it appended when
-    // it was elected, which guarantees every entry committed in earlier terms
-    // is already in the state machine. kNotLeader means this node is not (or
-    // is no longer) the leader; kNotReady means the barrier did not clear in
-    // time (e.g. no majority reachable).
-    // NOTE: this closes the "new leader serves a stale read" window. It does
-    // NOT stop a deposed leader that has not yet noticed it was replaced from
-    // answering (that needs a ReadIndex-style leadership check; see docs).
+    // A linearizable read, served only by the leader. Waits (up to `timeout`
+    // in total) for two things:
+    //  1. Flag #2 fix: this leader's election no-op is committed and applied,
+    //     so every entry committed in earlier terms is in the state machine.
+    //  2. Flag B fix (ReadIndex): read_index = commit_index when the read
+    //     arrived; a majority has answered an AppendEntries sent after the
+    //     read arrived, in this leader's term (so no newer leader existed at
+    //     that point; see raft/read_index.h); and last_applied >= read_index.
+    // kNotLeader: this node is not, or stopped being, the leader of the term
+    // the read started in. kNotReady: still leader, but the read could not be
+    // made safe in time (e.g. no majority reachable, as for a leader that has
+    // been partitioned away). In both cases nothing was read.
     enum class ReadStatus { kFound, kNotFound, kNotLeader, kNotReady };
     struct ReadResult {
         ReadStatus status = ReadStatus::kNotLeader;
@@ -127,6 +133,10 @@ private:
     HandleResult AppendLeaderNoopLocked();
     bool ReadBarrierPassedLocked() const;
 
+    // ReadIndex. Caller must hold node_mutex_. Starts the next read round and
+    // returns one heartbeat per peer to send (after releasing the mutex).
+    std::vector<std::pair<NodeId, AppendEntriesRequest>> StartReadRoundLocked();
+
     // Step 9c: shared by both *_AndWait methods — see design notes §3.1.
     // Caller must NOT hold node_mutex_ when calling this.
     ProposeWaitResult WaitForCommit(Term proposed_term, LogIndex proposed_index,
@@ -146,6 +156,12 @@ private:
     bool have_barrier_ = false;
     Term barrier_term_ = 0;
     LogIndex barrier_index_ = 0;
+
+    // ReadIndex (guarded by node_mutex_). read_round_stamp_ mirrors
+    // read_rounds_.current_round() so SendTo can stamp outgoing
+    // AppendEntries without taking node_mutex_.
+    ReadRounds read_rounds_;
+    std::atomic<std::uint64_t> read_round_stamp_{0};
 
     // Step 9c: notified after every Handle() call that actually ran
     // (persisted == true) — see design notes §3.2 for why unconditional

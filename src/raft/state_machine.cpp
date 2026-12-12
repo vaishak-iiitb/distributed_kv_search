@@ -173,6 +173,8 @@ HandleResult on_append_entries(RaftState& state,
 
     AppendEntriesResponse resp;
     resp.term = state.current_term;
+    // ReadIndex: echo the leader's read round on every reply, success or not.
+    resp.read_round = req.read_round;
 
     if (req.term < state.current_term) {
         resp.success = false;

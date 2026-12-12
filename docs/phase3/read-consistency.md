@@ -1,11 +1,11 @@
-# Read consistency after a leader change (flag #2) and a related commit bug
+# Read consistency: leader changes (flag #2), deposed leaders (flag B) and related bugs (D, E)
 
 ## Summary
 
 | | Status |
 | --- | --- |
 | A. A NEW leader served reads before applying entries it had already acknowledged | **Found by `multi_shard_test`, reproduced, fixed** (leader no-op + read barrier) |
-| B. A DEPOSED leader that has not noticed it was replaced can still answer reads from stale state | **Open.** Needs a ReadIndex-style leadership check |
+| B. A DEPOSED leader that has not noticed it was replaced can still answer reads from stale state | **Fixed with ReadIndex** (Step 3). See section B |
 | C. Followers answer a raw `GET` from local state | **Closed by the fix for E**: a non-leader now answers `NOT_LEADER [host:port]` |
 | D. `match_index` inflation can let the leader commit an entry no follower has | **Fixed** (the acknowledgement now carries `match_index`). Proven at the state-machine level; never seen in a live cluster. See section D |
 | E. A leader that steps down while a `GET` waits answered the `GET` from its local state | **Found while mutation-testing the barrier, reproduced deterministically, fixed.** See section E |
@@ -52,17 +52,105 @@ wait about one or two heartbeats for the no-op to commit.
 
 * **B, deposed leader.** A leader that was partitioned away and has not heard
   a higher term still believes it is the leader and, its barrier long since
-  passed, answers reads from its own (possibly stale) state. Fixing this needs
-  the leader to confirm it still has a majority before answering (ReadIndex:
-  record the commit index, get a heartbeat round acknowledged by a majority
-  sent AFTER the read arrived, wait until applied >= that index). Reads then
-  need a correlation between a heartbeat and its acknowledgement. The fix for
-  D added `match_index` to `AppendEntriesResponse`, but that says how far a
-  follower matched, not WHICH heartbeat round it is answering, so it does not
-  provide this correlation. ReadIndex needs one more field (for example a
-  round id echoed from the request).
+  passed, answers reads from its own (possibly stale) state. Fixed by
+  ReadIndex, see section B below.
 * **C, follower reads.** A raw `GET` to a follower used to return its local
   state. Closed together with E (below): it turned out not to be harmless.
+
+## B. ReadIndex: a deposed leader must not serve reads (fixed)
+
+### The bug
+
+The no-op barrier (A) makes a NEW leader wait until it has applied everything
+committed before its term. It does nothing about an OLD leader. Partition the
+leader L away from both followers. L hears nothing that would tell it a new
+term began, so it stays in the leader role with its barrier passed. The
+followers elect a new leader, a client writes `k = v2` through it, and the
+write is acknowledged. A `GET k` that reaches L is answered from L's state
+machine: `VALUE v1`, a value overwritten by an acknowledged write. A client
+can reach L this way through a stale leader hint, or because L answered the
+`LEADER` probe a moment earlier.
+
+### The fix
+
+A leader serves a read only after proving it was still the only leader at
+some moment AFTER the read arrived. The rule is in `src/raft/read_index.h`,
+and `RaftNode::GetFromLeader` follows it:
+
+1. Wait for the no-op barrier (A), exactly as before.
+2. Record `read_index = commit_index`.
+3. Get a majority, counting the leader itself, to answer an AppendEntries
+   that was **sent after the read arrived**, with a reply in the leader's
+   **current term**.
+4. Wait until `last_applied >= read_index`, then read from the local state
+   machine.
+
+If the node stops being leader of that term at any point, the answer is
+`kNotLeader`, which goes on the wire as `NOT_LEADER host:port`. If it cannot
+finish in time, the answer is `kNotReady`, sent as `TIMEOUT`. Either way
+`RaftGroupClient` retries, and nothing stale is returned.
+
+**Why step 3 proves leadership.** A follower answers in term T only if its
+own term is T when it answers. A follower that had voted in a later term
+would answer with that later term, and the leader would step down. So a
+majority answering in term T after the read arrived means a majority were
+still in term T at that point. Electing a leader for a later term needs a
+majority of votes in that term. Any two majorities share at least one node,
+and terms never go back, so no later leader existed when the read arrived.
+Every write acknowledged before the read arrived was therefore committed by
+this leader, and `read_index` covers it.
+
+**Telling which reply answers which request.** `match_index` cannot do this:
+two heartbeats can produce the same value. So `AppendEntriesRequest` gains
+`read_round`, a counter that only grows during the process's life, and the
+follower echoes it in `AppendEntriesResponse.read_round` on success and on
+failure alike. The counter is stamped when a request is SENT
+(`RaftNode::SendTo`). A read that arrives while the counter is R waits for
+round R + 1, and any reply echoing R + 1 or more answers a request sent after
+the read arrived. The counter is never reset; on a new term only the
+remembered acks are cleared, so a late reply from an old term can never
+vouch for a new one.
+
+**Batching.** Reads that arrive while a round is on the wire all wait for the
+NEXT round, which is broadcast once: when the current round is confirmed, or
+on the next heartbeat tick if its replies were lost. A burst of reads
+therefore costs about two broadcasts, not one per read
+(`read_index_test: test_reads_during_a_round_share_the_next_one`).
+
+**Wire change.** Both AppendEntries messages grow by 8 bytes. The response is
+now 30 bytes. Frames in the old layouts are rejected as corrupt rather than
+misread (`rpc_test`); nodes of different versions cannot talk, as with D.
+
+### What it costs
+
+Every linearizable read now waits for one AppendEntries round trip to a
+majority, besides the commit-index wait. Step 9's benchmarks measure this
+against a plain local read.
+
+### Tests
+
+* `test/unit/raft/read_index_test.cpp`: every rule of `ReadRounds`, including
+  "an ack of an older round cannot confirm a newer read", batching, the
+  forced round, and a randomized comparison of `Confirmed()` against a
+  brute-force majority count (cluster sizes 1 to 7, 50 seeds each).
+* `test/integration/deposed_leader_read_test.cpp`: three real nodes in one
+  process. Partition the leader (`RaftNode::SetBlockedPeers`), write `v2`
+  through the new leader, then `GET` at the old leader must not return `v1`.
+  The test also checks that a follower redirects (E) and that reads work
+  after healing. Results before and after the fix are in
+  [../run-records.md](../run-records.md).
+* `test/unit/raft/rpc_test.cpp`: `read_round` round trips in both messages
+  and takes part in `operator==`; exact byte positions; old layouts rejected;
+  every prefix of a frame needs more bytes.
+* Mutation records in [../mutations.md](../mutations.md).
+
+### What this does not cover
+
+* Followers never serve reads, so all read load goes to the leader. Serving
+  reads from followers (by asking the leader for a read index) was not built.
+* There are no leader leases. With leases a leader could skip the round trip
+  while its lease lasts, but leases depend on bounded clock drift, which this
+  project does not assume.
 
 ## D. `match_index` inflation (fixed)
 

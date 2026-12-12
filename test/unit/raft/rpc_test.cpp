@@ -88,26 +88,79 @@ void test_append_response_match_index_is_carried_and_compared() {
     }
 }
 
-// Frame: length(4) type(1) term(8) success(1) match_index(8) = 22 bytes.
+// Frame: length(4) type(1) term(8) success(1) match_index(8) read_round(8)
+// = 30 bytes.
 void test_append_response_frame_layout() {
-    const std::string frame = raft::encode_frame(raft::AppendEntriesResponse{9, true, 0x0102});
-    CHECK(frame.size() == 22);
-    CHECK(static_cast<std::uint8_t>(frame[0]) == 18);  // type + 8 + 1 + 8
+    const std::string frame =
+        raft::encode_frame(raft::AppendEntriesResponse{9, true, 0x0102, 0x0304});
+    CHECK(frame.size() == 30);
+    CHECK(static_cast<std::uint8_t>(frame[0]) == 26);  // type + 8 + 1 + 8 + 8
     CHECK(static_cast<std::uint8_t>(frame[4]) == 4);   // type byte
     CHECK(static_cast<std::uint8_t>(frame[14]) == 0x02);  // match_index, little-endian
     CHECK(static_cast<std::uint8_t>(frame[15]) == 0x01);
+    CHECK(static_cast<std::uint8_t>(frame[22]) == 0x04);  // read_round, little-endian
+    CHECK(static_cast<std::uint8_t>(frame[23]) == 0x03);
 }
 
-// A response frame in the OLD layout (no match_index) must be rejected as
-// corrupt, never silently misread. Mixed old/new binaries are not supported;
-// this only proves the failure is loud.
+// read_round (ReadIndex, flag B) must survive the wire in BOTH directions and
+// take part in operator==, or the leader could count a reply to an old round
+// as a reply to a new one.
+void test_read_round_is_carried_and_compared() {
+    raft::AppendEntriesRequest req;
+    req.term = 3;
+    req.read_round = 77;
+    raft::AppendEntriesRequest other = req;
+    other.read_round = 78;
+    CHECK(!(req == other));
+    expect_roundtrip(req);
+
+    const raft::AppendEntriesResponse a{9, false, 0, 77};
+    const raft::AppendEntriesResponse b{9, false, 0, 78};
+    CHECK(!(a == b));
+    expect_roundtrip(a);
+    const raft::DecodeResult r = raft::decode_frame(raft::encode_frame(a));
+    CHECK(r.status == raft::DecodeStatus::kOk);
+    if (r.message) {
+        const auto* resp = std::get_if<raft::AppendEntriesResponse>(&*r.message);
+        CHECK(resp != nullptr && resp->read_round == 77);
+    }
+}
+
+// Request frame: the read_round is the LAST 8 bytes.
+void test_append_request_read_round_is_last() {
+    raft::AppendEntriesRequest req;
+    req.read_round = 0x0A0B;
+    const std::string frame = raft::encode_frame(req);
+    CHECK(static_cast<std::uint8_t>(frame[frame.size() - 8]) == 0x0B);
+    CHECK(static_cast<std::uint8_t>(frame[frame.size() - 7]) == 0x0A);
+}
+
+// Response frames in the OLD layouts must be rejected as corrupt, never
+// silently misread: the pre-Bug-D layout (no match_index) and the pre-ReadIndex
+// layout (match_index, no read_round). Mixed old/new binaries are not
+// supported; this only proves the failure is loud.
 void test_old_layout_append_response_is_corrupt() {
-    std::string frame;
-    const std::uint32_t length = 1 + 8 + 1;  // type + term + success
-    for (int i = 0; i < 4; ++i) frame.push_back(static_cast<char>((length >> (8 * i)) & 0xFFu));
-    frame.push_back(static_cast<char>(4));  // AppendEntriesResponse
-    for (int i = 0; i < 8; ++i) frame.push_back(static_cast<char>(i == 0 ? 9 : 0));  // term 9
-    frame.push_back(static_cast<char>(1));  // success
+    for (const bool with_match_index : {false, true}) {
+        std::string frame;
+        const std::uint32_t length = 1 + 8 + 1 + (with_match_index ? 8 : 0);
+        for (int i = 0; i < 4; ++i) frame.push_back(static_cast<char>((length >> (8 * i)) & 0xFFu));
+        frame.push_back(static_cast<char>(4));  // AppendEntriesResponse
+        for (int i = 0; i < 8; ++i) frame.push_back(static_cast<char>(i == 0 ? 9 : 0));  // term 9
+        frame.push_back(static_cast<char>(1));  // success
+        if (with_match_index) {
+            for (int i = 0; i < 8; ++i) frame.push_back(static_cast<char>(i == 0 ? 5 : 0));
+        }
+        CHECK(raft::decode_frame(frame).status == raft::DecodeStatus::kCorrupt);
+    }
+}
+
+// Same for a request in the pre-ReadIndex layout: a valid new frame with its
+// last 8 bytes (read_round) cut off and the length patched to match.
+void test_old_layout_append_request_is_corrupt() {
+    std::string frame = raft::encode_frame(sample_append_with_entries());
+    frame.resize(frame.size() - 8);
+    const std::uint32_t length = static_cast<std::uint32_t>(frame.size() - 4);
+    for (int i = 0; i < 4; ++i) frame[i] = static_cast<char>((length >> (8 * i)) & 0xFFu);
     CHECK(raft::decode_frame(frame).status == raft::DecodeStatus::kCorrupt);
 }
 
@@ -130,8 +183,8 @@ void test_roundtrip_extreme_values() {
     const std::uint32_t max32 = std::numeric_limits<std::uint32_t>::max();
     expect_roundtrip(raft::RequestVoteRequest{max64, max32, max64, max64});
     expect_roundtrip(raft::AppendEntriesRequest{max64, max32, max64, max64,
-                                                {{max64, "x"}}, max64});
-    expect_roundtrip(raft::AppendEntriesResponse{max64, true, max64});
+                                                {{max64, "x"}}, max64, max64});
+    expect_roundtrip(raft::AppendEntriesResponse{max64, true, max64, max64});
 }
 
 // ---------------------------------------------------------------------------
@@ -152,9 +205,10 @@ void test_every_prefix_needs_more() {
     }
 }
 
-// Same property for the response frame, which now has a trailing match_index.
+// Same property for the response frame, which now ends with match_index and
+// read_round (a truncated frame must wait for more bytes, not misdecode).
 void test_every_prefix_of_append_response_needs_more() {
-    const std::string frame = raft::encode_frame(raft::AppendEntriesResponse{9, true, 5});
+    const std::string frame = raft::encode_frame(raft::AppendEntriesResponse{9, true, 5, 6});
     for (std::size_t n = 0; n < frame.size(); ++n) {
         const raft::DecodeResult r =
             raft::decode_frame(std::string_view(frame).substr(0, n));
@@ -304,6 +358,9 @@ int main() {
     test_roundtrip_append_entries();
     test_roundtrip_append_response();
     test_append_response_match_index_is_carried_and_compared();
+    test_read_round_is_carried_and_compared();
+    test_append_request_read_round_is_last();
+    test_old_layout_append_request_is_corrupt();
     test_append_response_frame_layout();
     test_roundtrip_binary_and_empty_commands();
     test_roundtrip_extreme_values();

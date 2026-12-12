@@ -59,12 +59,17 @@ struct AppendEntriesRequest {
     Term prev_log_term = 0;
     std::vector<LogEntry> entries;  // empty entries == heartbeat
     LogIndex leader_commit = 0;
+    // ReadIndex (flag B fix). The leader's read round at the moment this
+    // request was sent; the follower echoes it in its response. Lets the
+    // leader tell which replies answer requests sent AFTER a read arrived.
+    // See raft/read_index.h. Has no effect on log replication.
+    std::uint64_t read_round = 0;
 
     bool operator==(const AppendEntriesRequest& o) const {
         return term == o.term && leader_id == o.leader_id &&
                prev_log_index == o.prev_log_index &&
                prev_log_term == o.prev_log_term && entries == o.entries &&
-               leader_commit == o.leader_commit;
+               leader_commit == o.leader_commit && read_round == o.read_round;
     }
 };
 
@@ -80,10 +85,14 @@ struct AppendEntriesResponse {
     // value instead of guessing what the request carried.
     // Always 0 on a failure reply.
     LogIndex match_index = 0;
+    // ReadIndex (flag B fix): the request's read_round, echoed unchanged on
+    // success AND on failure (a failed log check still proves the follower
+    // is in this term).
+    std::uint64_t read_round = 0;
 
     bool operator==(const AppendEntriesResponse& o) const {
         return term == o.term && success == o.success &&
-               match_index == o.match_index;
+               match_index == o.match_index && read_round == o.read_round;
     }
 };
 

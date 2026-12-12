@@ -134,6 +134,14 @@ public:
         pid_ = -1;
     }
 
+    // Freezes the process (SIGSTOP): every thread stops, sockets stay open,
+    // and the kernel keeps buffering what peers send it. To the rest of the
+    // cluster this looks like a network partition of this node; to the node
+    // itself no time passes. Resume() (SIGCONT) lets it continue exactly
+    // where it was, still believing whatever it believed before.
+    bool Pause() { return pid_ > 0 && ::kill(pid_, SIGSTOP) == 0; }
+    bool Resume() { return pid_ > 0 && ::kill(pid_, SIGCONT) == 0; }
+
     // Orderly stop: SIGTERM, wait up to timeout_ms, then SIGKILL.
     int Terminate(int timeout_ms) {
         if (!Running()) return kNotRunning;

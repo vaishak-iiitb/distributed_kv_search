@@ -167,12 +167,14 @@ std::uint8_t encode_body(const Message& msg, Writer& w) {
                 w.u64(m.prev_log_term);
                 write_entries(w, m.entries);
                 w.u64(m.leader_commit);
+                w.u64(m.read_round);
                 return kTypeAppendEntries;
             },
             [&w](const AppendEntriesResponse& m) -> std::uint8_t {
                 w.u64(m.term);
                 w.boolean(m.success);
                 w.u64(m.match_index);
+                w.u64(m.read_round);
                 return kTypeAppendEntriesResponse;
             },
         },
@@ -204,7 +206,7 @@ std::optional<Message> decode_body(std::uint8_t type, Reader& r) {
             AppendEntriesRequest m;
             if (!r.u64(m.term) || !r.u32(m.leader_id) || !r.u64(m.prev_log_index) ||
                 !r.u64(m.prev_log_term) || !read_entries(r, m.entries) ||
-                !r.u64(m.leader_commit)) {
+                !r.u64(m.leader_commit) || !r.u64(m.read_round)) {
                 return std::nullopt;
             }
             out = std::move(m);
@@ -212,7 +214,8 @@ std::optional<Message> decode_body(std::uint8_t type, Reader& r) {
         }
         case kTypeAppendEntriesResponse: {
             AppendEntriesResponse m;
-            if (!r.u64(m.term) || !r.boolean(m.success) || !r.u64(m.match_index)) {
+            if (!r.u64(m.term) || !r.boolean(m.success) || !r.u64(m.match_index) ||
+                !r.u64(m.read_round)) {
                 return std::nullopt;
             }
             out = m;
