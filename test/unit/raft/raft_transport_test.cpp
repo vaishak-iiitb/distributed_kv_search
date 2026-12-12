@@ -3,6 +3,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -253,6 +255,56 @@ void test_start_stop_cycles_are_prompt_and_reuse_the_port() {
     }
 }
 
+// A node must still be able to send after every peer has connected to it.
+// Each inbound connection is a long-lived blocking read. When those reads ran
+// on the same 4-thread pool as Send(), a node with 4 or more connected peers
+// (every node of a 5-node group) had no thread left for Send() and went
+// mute: elections could never finish. Here a hub with 6 peers receives from
+// all of them, then must reach each one.
+void test_sends_still_flow_after_every_peer_has_connected_in() {
+    constexpr int kSpokes = 6;
+    constexpr int kHubPort = 17080;
+    std::map<raft::NodeId, raft::PeerAddress> hub_peers;
+    for (int i = 1; i <= kSpokes; ++i) hub_peers[i] = raft::PeerAddress{"127.0.0.1", kHubPort + i};
+
+    ReceivedSink hub_sink;
+    raft::RaftTransport hub(0, kHubPort, hub_peers,
+                            [&](raft::NodeId from, const raft::Message& m) { hub_sink.OnMessage(from, m); });
+    CHECK(hub.Start());
+
+    std::vector<std::unique_ptr<ReceivedSink>> sinks;
+    std::vector<std::unique_ptr<raft::RaftTransport>> spokes;
+    for (int i = 1; i <= kSpokes; ++i) {
+        sinks.push_back(std::make_unique<ReceivedSink>());
+        ReceivedSink* sink = sinks.back().get();
+        spokes.push_back(std::make_unique<raft::RaftTransport>(
+            i, kHubPort + i, std::map<raft::NodeId, raft::PeerAddress>{{0, {"127.0.0.1", kHubPort}}},
+            [sink](raft::NodeId from, const raft::Message& m) { sink->OnMessage(from, m); }));
+        CHECK(spokes.back()->Start());
+    }
+
+    // Every spoke dials the hub: the hub now holds kSpokes inbound connections.
+    for (int i = 1; i <= kSpokes; ++i) {
+        raft::RequestVoteRequest req;
+        req.term = static_cast<raft::Term>(i);
+        req.candidate_id = static_cast<raft::NodeId>(i);
+        spokes[i - 1]->Send(0, req);
+    }
+    CHECK(hub_sink.WaitForCount(kSpokes, kTimeout));
+
+    // Now the hub answers each spoke.
+    for (int i = 1; i <= kSpokes; ++i) {
+        raft::RequestVoteResponse resp;
+        resp.term = static_cast<raft::Term>(i);
+        resp.vote_granted = true;
+        hub.Send(static_cast<raft::NodeId>(i), resp);
+    }
+    int reached = 0;
+    for (int i = 1; i <= kSpokes; ++i) reached += sinks[i - 1]->WaitForCount(1, kTimeout) ? 1 : 0;
+    if (reached != kSpokes) std::fprintf(stderr, "hub reached %d of %d spokes\n", reached, kSpokes);
+    CHECK(reached == kSpokes);
+}
+
 }  // namespace
 
 
@@ -265,6 +317,7 @@ int main() {
     test_bidirectional_independent_connections();
     test_stop_with_active_connection_does_not_hang();
     test_start_stop_cycles_are_prompt_and_reuse_the_port();
+    test_sends_still_flow_after_every_peer_has_connected_in();
 
     if (g_failures == 0) {
         std::printf("raft_transport_test: all checks passed\n");

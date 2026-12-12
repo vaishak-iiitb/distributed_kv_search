@@ -294,12 +294,62 @@ void test_propose_and_wait_reports_ambiguous_outcome_on_stop() {
     CleanNodeFiles(prefix, ids);
 }
 
+// A 5-node group must keep committing once every node is connected to every
+// other. Until the transport fix (docs/phase3/transport-starvation.md) each
+// node's 4 inbound connections took all 4 of its transport pool threads, so
+// no node could send: this group elected a leader or two, then went mute.
+void test_five_node_cluster_keeps_committing() {
+    const std::vector<raft::NodeId> ids = {0, 1, 2, 3, 4};
+    const std::string prefix = "raft_node_test_five";
+    CleanNodeFiles(prefix, ids);
+    const int base_port = 18800;
+
+    std::vector<std::unique_ptr<raft::RaftNode>> nodes;
+    for (raft::NodeId id : ids) {
+        nodes.push_back(std::make_unique<raft::RaftNode>(MakeConfig(id, base_port, ids, prefix)));
+        CHECK(nodes.back()->Start());
+    }
+
+    // 40 writes, each given up to 3 s (re-finding the leader as needed).
+    int committed = 0;
+    for (int i = 0; i < 40; ++i) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (std::chrono::steady_clock::now() < deadline) {
+            const auto leader_id = FindLeader(nodes, ids);
+            if (!leader_id) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                continue;
+            }
+            const auto r = nodes[*leader_id]->ProposePutAndWait(
+                /*client_id=*/7, /*sequence_num=*/static_cast<std::uint64_t>(i + 1),
+                "k" + std::to_string(i), "v" + std::to_string(i), raft::Duration(1000));
+            if (r.committed) {
+                ++committed;
+                break;
+            }
+        }
+    }
+    if (committed != 40) std::fprintf(stderr, "five-node group committed %d of 40 writes\n", committed);
+    CHECK(committed == 40);
+
+    // Every node, not just a majority, eventually applies the last write.
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        std::string value;
+        CHECK(WaitUntil([&] { return nodes[i]->Get("k39", &value) && value == "v39"; },
+                        std::chrono::milliseconds(3000)));
+    }
+
+    for (auto& node : nodes) node->Stop();
+    CleanNodeFiles(prefix, ids);
+}
+
 int main() {
     test_three_node_cluster_elects_leader_and_replicates();
     test_cluster_recovers_after_leader_stops();
     test_non_leader_reports_correct_leader_hint();
     test_propose_and_wait_confirms_real_commit();
     test_propose_and_wait_reports_ambiguous_outcome_on_stop();
+    test_five_node_cluster_keeps_committing();
     if (g_failures == 0) {
         std::printf("raft_node_cluster_test: all checks passed\n");
         return 0;

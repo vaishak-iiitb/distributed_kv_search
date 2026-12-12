@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -81,7 +82,18 @@ private:
     std::mutex inbound_mutex_;
     std::vector<int> inbound_fds_;  // every currently-accepted connection — see design notes §3.4
 
-    // Declared LAST so it is destroyed FIRST (member destruction runs in
+    // One thread per inbound connection, NOT pool tasks: a reader blocks for
+    // the connection's whole life, and readers on the pool starved Send() in
+    // a 5-node group (docs/phase3/transport-starvation.md). Touched only by
+    // the accept thread, and by Stop() after it has joined the accept thread.
+    struct InboundReader {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<InboundReader> readers_;
+    void JoinFinishedReaders();
+
+    // Runs Send() tasks only. Declared LAST so it is destroyed FIRST (member destruction runs in
     // reverse declaration order). This guarantees every queued/in-flight
     // Send() task has fully finished — including releasing its lock on
     // outbound_mutex_ — before outbound_mutex_ (or anything else above)

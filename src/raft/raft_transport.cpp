@@ -123,6 +123,11 @@ void RaftTransport::Stop() {
             ::shutdown(fd, SHUT_RDWR);
         }
     }
+    // Every reader's fd was registered by the accept thread before the
+    // reader started, and the accept thread is joined, so each reader is
+    // now unblocked or about to be. After this, none can call on_message_.
+    for (auto& r : readers_) r.thread.join();
+    readers_.clear();
 
     {
         std::lock_guard<std::mutex> lock(outbound_mutex_);
@@ -139,16 +144,35 @@ void RaftTransport::AcceptLoop() {
     while (true) {
         const int client_fd = accept_stopper_.Accept(listen_fd_);
         if (client_fd < 0) break;
-        pool_.Enqueue([this, client_fd] { HandleInboundConnection(client_fd); });
+        JoinFinishedReaders();
+        // Registered here, before the reader exists, so a Stop() that has
+        // already begun can't miss this fd when it shuts readers down.
+        {
+            std::lock_guard<std::mutex> lock(inbound_mutex_);
+            inbound_fds_.push_back(client_fd);
+        }
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        readers_.push_back(InboundReader{std::thread([this, client_fd, done] {
+                                             HandleInboundConnection(client_fd);
+                                             done->store(true);
+                                         }),
+                                         done});
+    }
+}
+
+void RaftTransport::JoinFinishedReaders() {
+    for (auto it = readers_.begin(); it != readers_.end();) {
+        if (it->done->load()) {
+            it->thread.join();
+            it = readers_.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
 void RaftTransport::HandleInboundConnection(int fd) {
-    {
-        std::lock_guard<std::mutex> lock(inbound_mutex_);
-        inbound_fds_.push_back(fd);
-    }
-
+    // fd is already in inbound_fds_ (AcceptLoop put it there).
     // Handshake: the connecting peer's NodeId, 4 raw bytes, before any
     // Step 1 frame — see design notes §2.2 for why this is required.
     std::uint32_t peer_id_raw = 0;
