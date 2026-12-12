@@ -70,3 +70,6 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 20:10 | 8c8c6bb | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 33 | Darwin arm64 |
 | 2026-12-12 20:11 | 8c8c6bb | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 32 | Darwin arm64 |
 | 2026-12-12 20:17 | 8c8c6bb | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 381 | Darwin arm64 |
+| 2026-12-12 20:21 | 6b51bef | clean | `ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 77 | Linux aarch64 |
+| 2026-12-12 20:23 | 6b51bef | uncommitted changes | `./multi_shard_test .` | 5 | 5 | 0 | 0x5 | 97 | Linux aarch64 |
+| 2026-12-12 20:23 | 6b51bef | uncommitted changes | `./raft_node_cluster_test` | 5 | 5 | 0 | 0x5 | 8 | Linux aarch64 |

@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     const int threads = argc > 1 ? std::atoi(argv[1]) : 8;
     const std::string dir = argc > 2 ? argv[2] : "append_storm_scratch";
     const int secs = argc > 3 ? std::atoi(argv[3]) : 3;
-    std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str());
+    if (std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str()) != 0) return 2;
     std::atomic<long> ae_out{0}, resp_ok{0}, resp_fail{0};
     std::unique_ptr<raft::RaftNode> n[3];
     for (int i = 0; i < 3; ++i) {

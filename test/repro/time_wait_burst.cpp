@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
             char c;
             while (::read(fd, &c, 1) == 1 && c != '\n') {
             }
-            (void)::write(fd, "OK\n", 3);
+            if (::write(fd, "OK\n", 3) < 0) std::perror("write");
             char buf[16];
             while (::read(fd, buf, sizeof buf) > 0) {
             }

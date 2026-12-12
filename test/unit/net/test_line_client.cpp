@@ -61,7 +61,7 @@ Ending ServeOne(int listen_fd, const char* reply) {
     while (got.find('\n') == std::string::npos && ::read(fd, &c, 1) == 1) got.push_back(c);
     if (reply) {
         const std::string r = reply;
-        (void)::write(fd, r.data(), r.size());
+        if (::write(fd, r.data(), r.size()) < 0) std::perror("write");
     } else {
         ::close(fd);  // hang up without answering
         return Ending::kUnknown;
@@ -108,7 +108,7 @@ void test_reply_without_newline_then_close_is_a_failure() {
         char c;
         while (::read(fd, &c, 1) == 1 && c != '\n') {
         }
-        (void)::write(fd, "PART", 4);
+        if (::write(fd, "PART", 4) < 0) std::perror("write");
         ::close(fd);
     });
     const auto reply = net::LineClient::RoundTrip("127.0.0.1", 45102, "PING", 2000);

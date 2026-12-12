@@ -1,7 +1,46 @@
 # Project status
 
-Last updated: 2026-12-12, at commit `f0c951c` (plus the commit that adds this file).
-Every pass count below comes from a generated row in [run-records.md](run-records.md). The file list is in [REPO_TREE.md](REPO_TREE.md).
+Last updated: 2026-12-12, at commit `6b51bef` (code), plus the commit that adds this section
+(warning fixes in three test files and docs). Started at `f0c951c`.
+Every pass count below comes from a generated row in [run-records.md](run-records.md) or in the
+linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
+
+## Final state (definition of done)
+
+| Item | Result | Evidence |
+| --- | --- | --- |
+| Clean build, macOS (M1, Apple clang, RelWithDebInfo, `rm -rf build`) | Builds | run-records.md (8c8c6bb `ctest` row) |
+| Clean build, Linux (`ubuntu:24.04`, g++ 13, fresh `git clone` of 6b51bef) | Builds; 9 warnings, all in tests (4 of them from this session's new files, fixed after that run) | run-records.md, `Linux aarch64` rows |
+| ctest | 47 / 47 macOS (clean tree); 47 / 47 Linux | run-records.md |
+| Flake loops | read_after_failover, raft_node_cluster, metadata_group, multi_shard: 20 / 20 each on the final code (macOS). Linux: multi_shard 5 / 5, raft_node_cluster 5 / 5 | run-records.md |
+| Sanitizers | ASan+UBSan: ctest 47 / 47, 0 reports. TSan: 0 reports on 12 concurrency tests (raft_transport, raft_node_cluster, client_server, metadata_group, read_after_failover, read_barrier, shard_node, test_client_router, test_raft_group_client, test_wal_stdio, linearizability_cluster, test_line_client) | local run, not script-recorded |
+| Fail-before / pass-after tests + docs | Bug D, flag #2, flag B, E, F, #1, #3, `listen_fd_`, G, H, LineClient TIME_WAIT | rows below; docs/phase1, docs/phase3 |
+| Chaos + checker + benchmarks from one-line commands | `scripts/run_chaos.sh`, `build/linearizability_checker`, `scripts/run_bench.sh`; generated results committed | [chaos-results.md](chaos-results.md), [benchmarks.md](benchmarks.md) |
+| README, interview notes, RESUME | Written from the measured results | [../README.md](../README.md), [interview-notes.md](interview-notes.md), [RESUME.md](RESUME.md) |
+
+## Known limitations
+
+1. No snapshotting or log compaction (Step 6 skipped): the Raft log grows
+   forever and is replayed in full on restart. `src/raft/snapshot.{h,cpp}`
+   are empty.
+2. No membership changes, data migration or resharding; shard-map changes
+   are limited to ones that keep every key's owner and node list.
+3. Durability: plain `fsync` (not `F_FULLFSYNC` on macOS) for Raft state;
+   the storage engine's WAL is never fsync'd.
+4. Replication: one entry per AppendEntries, no batching; concurrent
+   proposals can be reordered and retried (a third of acks were rejections
+   with 8 writers, [phase3/append-storm.md](phase3/append-storm.md)).
+5. Client port concurrency capped at 4 per node (`ClientServer` pool); by
+   code reading, idle connections could stall it (untested).
+6. Sharding showed no scaling on one 8-core machine (benchmarks.md); the
+   bottleneck was not investigated.
+7. A 1-node group never elects itself; follower election timers reset only
+   on a successful AppendEntries (both below, "Observations").
+8. Chaos tests drop but never delay or reorder messages, inject no disk
+   faults, cover single groups only, and did not catch the readindex-off
+   mutant ([chaos.md](chaos.md)).
+9. Everything was measured on one machine over loopback.
+10. No authentication, TLS or resource limits.
 
 ## Baseline (Step 0)
 
