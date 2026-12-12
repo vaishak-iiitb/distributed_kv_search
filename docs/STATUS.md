@@ -1,0 +1,50 @@
+# Project status
+
+Last updated: 2026-12-12, at commit `f0c951c` (plus the commit that adds this file).
+Every pass count below comes from a generated row in [run-records.md](run-records.md). The file list is in [REPO_TREE.md](REPO_TREE.md).
+
+## Baseline (Step 0)
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Clean build, macOS (M1, macOS 26.6.2, Apple clang 21, RelWithDebInfo) | Builds. 6 warnings, all unused variables/functions in tests | `rm -rf build && cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build -j8` |
+| Clean build, Linux (`ubuntu:24.04` in Docker, aarch64, g++ 13.3, RelWithDebInfo) | Builds, same warnings | run-records.md, `Linux aarch64` rows |
+| `ctest`, macOS | 34 / 34 tests pass | run-records.md |
+| `ctest`, Linux | 34 / 34 tests pass | run-records.md |
+| `test_hash_ring`, `test_shard_map` (built but NOT registered with ctest) | Both exit 0 when run directly (macOS). Not recorded with the script | to be registered in Step 2 |
+| `multi_shard_test` x20 | 20 / 20 macOS, 20 / 20 Linux | run-records.md |
+| `read_after_failover_test`, `raft_node_cluster_test`, `metadata_group_test` x20 each | 20 / 20 each (macOS) | run-records.md |
+| ThreadSanitizer (macOS, Debug + `-O1`) on `client_server_test`, `raft_transport_test`, `raft_node_cluster_test`, `metadata_group_test`, `shard_node_test`, `read_after_failover_test`, `test_client_router`, `test_raft_group_client` | 16 reports, all one of two known races (below). No other report. Every test's own checks passed; the 6 tests with reports exit 134 because the TSan runtime aborts at exit when it reported something | local run, not script-recorded |
+| ASan / UBSan | Not run on the Mac yet | the read-consistency doc says the Raft unit tests were ASan+UBSan clean in a Linux sandbox |
+
+The two TSan races: `listen_fd_` is assigned `-1` in `Stop()` while `AcceptLoop()` reads it to call `accept()`.
+`ClientServer::Stop()` at `src/raft/client_server.cpp:78` (8 reports) and `RaftTransport::Stop()` at `src/raft/raft_transport.cpp:103` (8 reports).
+
+## Handoff section 3 versus the repo
+
+The handoff notes were older than the repo. Where they disagree, the repo is what is recorded here.
+
+| Item in the handoff | What the repo shows |
+| --- | --- |
+| Bug D (`match_index` inflation) open; `stale_ack_commit_test` failing and unregistered | **Fixed in `f72d767`.** `AppendEntriesResponse` carries `match_index` (follower sets `prev_log_index + entries.size()`, `state_machine.cpp:226`; leader clamps and takes the max, `:247-255`). `stale_ack_commit_test` and the new `ack_match_index_test` are registered and pass. The failing-before run was done in a Linux sandbox (read-consistency.md, section D), **not yet repeated on the Mac**. |
+| `read_after_failover_test.cpp` holds the wrong content | **Fixed in `ea34619`.** 159 lines, prints `read_after_failover_test: all checks passed`, ~6 s per run. It stops nodes in-process (no SIGKILL); its own header says it can pass spuriously but not fail spuriously. **No recorded mutation check yet** (barrier disabled -> test fails). |
+| Doc named `read_consistency.md` (underscore) | Renamed in `ea34619`. Only `docs/phase3/read-consistency.md` exists and nothing in the repo references the underscore name. The committed file is the current version; an uncommitted copy with a stale duplicate was removed in `5826d25`. |
+| `ctest` 32 / 32 | 34 / 34 (the two Bug D tests were added). |
+| Flag B: deposed leader can serve stale reads | Still open. `GetFromLeader` checks only the no-op barrier. |
+| Flag #1: one in-flight op per `client_id` | Still open. Apply-time dedup drops any `sequence_num <= last applied` for that client (`persistent_node.cpp:52-72`), so out-of-order arrivals are dropped. Whether the router ever has two ops in flight per client is not verified. |
+| Flag #3: publish is read-modify-write | Still open. `MetadataClient::Publish` fetches, compares versions on the client, then writes (`metadata_client.cpp:68-106`). |
+| `listen_fd_` TSan race in `ClientServer::Stop()` | Confirmed on the Mac, and **also in `RaftTransport::Stop()`**. |
+| Live map refresh in `ShardNode` | Not built. |
+| Stubs: `snapshot.*`, `test/chaos/*`, `bench/benchmark_main.cpp` | All empty (0 lines). **Also empty and not in the handoff:** `src/sharding/metadata_service.{h,cpp}`, `docs/design.md`, `README.md`. |
+| Stray committed scratch files (`demo2.map`, `test_sstable_scratch.sst`) | `demo2.map` is not tracked. Still tracked: `demo.map`, `test_sstable_scratch.sst`, `test_memtable_scratch.log`, `test_sstable_wal_scratch.log`. To remove in Step 2. |
+
+## Other findings
+
+- `tools/flake_loop.sh` (records to `docs/phase3/flake-loop-log.md`) overlaps with the new `scripts/record_run.sh`. Its one recorded row (2026-10-20, `ea34619`, uncommitted tree, 20 / 20) predates the Bug D fix.
+- Several test binaries leave scratch state (`*.kv/`, `*.log`, `*.state`) in the directory they run in; a lot of it sits untracked at the repo root from earlier runs outside `build/`.
+
+## What this means for the work order
+
+- **Step 1 (Bug D)** is done in code. What is left is evidence on this machine: show the proof tests failing with the fix reverted (a mutation run), then passing. The 20 / 20 flake loop is already recorded.
+- **Step 2** shrinks to: mutation check for `read_after_failover_test`, register `test_hash_ring` / `test_shard_map`, untrack the scratch files and tighten `.gitignore`. The doc rename is done.
+- Steps 3-10 are unchanged.
