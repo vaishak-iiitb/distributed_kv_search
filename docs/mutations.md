@@ -28,6 +28,8 @@ patch itself.
   not show that the barrier matters. `read_barrier_test` was written to
   close that gap: it builds, with fault injection, the state in which only
   the barrier prevents a stale read (rows further down).
+- `read_barrier_test` catches both `read-barrier-off` and
+  `no-noop-no-barrier` in 20 / 20 runs each.
 
 Rows below are appended by scripts/record_run.sh from real exit codes.
 
@@ -35,3 +37,5 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-12 10:44 | f8606be | uncommitted changes | `env MUTATION=read-barrier-off ./read_after_failover_test` | 20 | 19 | 1 | 0x19 1x1 | 124 | Darwin arm64 |
 | 2026-12-12 10:46 | f8606be | uncommitted changes | `env MUTATION=no-noop-no-barrier ./read_after_failover_test` | 20 | 0 | 20 | 1x20 | 132 | Darwin arm64 |
+| 2026-12-12 11:01 | d77698f | uncommitted changes | `env MUTATION=read-barrier-off ./read_barrier_test` | 20 | 0 | 20 | 1x20 | 183 | Darwin arm64 |
+| 2026-12-12 11:04 | d77698f | uncommitted changes | `env MUTATION=no-noop-no-barrier ./read_barrier_test` | 20 | 0 | 20 | 1x20 | 171 | Darwin arm64 |

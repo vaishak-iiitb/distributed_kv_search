@@ -49,6 +49,17 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
 | --- | --- | --- |
 | 0 Baseline | Done | this file, run-records.md, REPO_TREE.md |
 | 1 Bug D | Done. Replayed on the Mac from the pre-fix commit: fail -> fix in 3 pieces -> pass, ending at code identical to `f72d767`. Full suite clean under ASan+UBSan, including the 9 child processes of `multi_shard_test` | [phase3/bug-d-replay.md](phase3/bug-d-replay.md), run-records.md |
+| 2 Test suite and docs | Done. `test_hash_ring`/`test_shard_map` registered; scratch files untracked, `.gitignore` covers test leftovers and build dirs; `demo.map` moved to `examples/`. Mutation checks: `read_after_failover_test` catches the pre-fix flag #2 code 20 / 20 but barrier-only removal just 1 / 20, so a deterministic `read_barrier_test` was added (built on a new `RaftNode` fault-injection drop filter). | [mutations.md](mutations.md), run-records.md |
+| Bug E (found in Step 2) | Fixed. A `GET` whose leader stepped down while it waited was answered from local state (stale). Non-leaders now always redirect. `read_barrier_test`: 0 / 3 before, 20 / 20 after. | [phase3/read-consistency.md](phase3/read-consistency.md) section E |
+
+## Observations not acted on
+
+- A follower restarts its election timer only on a SUCCESSFUL AppendEntries
+  (`RaftNode::ResetElectionTimerIfWarranted`). Raft's Figure 2 restarts it on
+  any AppendEntries from the current leader. A follower whose log is behind
+  can therefore start an election while the leader is still backing up
+  `next_index`. Liveness only; left as is (no unrelated Raft changes). Found
+  while building `read_barrier_test`.
 
 ## What this means for the work order (written at Step 0)
 
