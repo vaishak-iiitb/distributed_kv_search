@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 
+#include "net/stoppable_accept.h"
 #include "net/thread_pool.h"
 #include "raft/raft_node.h"
 
@@ -64,7 +65,10 @@ private:
     std::map<NodeId, PeerAddress> client_peer_addresses_;
     Duration propose_timeout_;
 
+    // Written in Start() before the accept thread exists, closed in Stop()
+    // after it is joined: never touched by two threads at once.
     int listen_fd_ = -1;
+    net::AcceptStopper accept_stopper_;
     std::atomic<bool> running_{false};
     std::thread accept_thread_;
 

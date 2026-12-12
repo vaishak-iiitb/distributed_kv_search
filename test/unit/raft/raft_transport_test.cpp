@@ -224,7 +224,37 @@ void test_stop_with_active_connection_does_not_hang() {
     receiver.reset();
 }
 
+
+// Stop() wakes the accept thread through a pipe (net/stoppable_accept.h),
+// no longer by closing the listening socket under it. Stop must still be
+// prompt, the port must be reusable at once, and a client connecting during
+// shutdown must not wedge it. 100 cycles on one port.
+void test_start_stop_cycles_are_prompt_and_reuse_the_port() {
+    for (int i = 0; i < 100; ++i) {
+        raft::RaftTransport t(1, 17071, {}, [](raft::NodeId, const raft::Message&) {});
+        CHECK(t.Start());
+        if (i % 10 == 0) {
+            // A connect racing with Stop(): accepted or refused, never stuck.
+            std::thread poke([] {
+                raft::RaftTransport client(0, 17072, {{1, raft::PeerAddress{"127.0.0.1", 17071}}},
+                                           [](raft::NodeId, const raft::Message&) {});
+                raft::RequestVoteRequest req;
+                req.term = 1;
+                client.Send(1, req);
+            });
+            poke.join();
+        }
+        const auto start = std::chrono::steady_clock::now();
+        t.Stop();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start)
+                            .count();
+        CHECK(ms < 500);
+    }
+}
+
 }  // namespace
+
 
 int main() {
     test_basic_send_and_receive();
@@ -234,6 +264,7 @@ int main() {
     test_response_type_identified_via_handshake_not_payload();
     test_bidirectional_independent_connections();
     test_stop_with_active_connection_does_not_hang();
+    test_start_stop_cycles_are_prompt_and_reuse_the_port();
 
     if (g_failures == 0) {
         std::printf("raft_transport_test: all checks passed\n");

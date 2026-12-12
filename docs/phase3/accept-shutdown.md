@@ -45,3 +45,31 @@ The phase 1 `TcpServer` (`src/net/tcp_server.cpp`) has the same pattern
 and is left unchanged; it is not used by the replicated system.
 
 ## Tests
+
+* TSan, generated rows in run-records.md (`env TSAN=thread ./<test>`, run
+  from the TSan build):
+  * Before (12:43, the build of `b700be4`): `client_server_test`,
+    `raft_transport_test`, `metadata_group_test` and `shard_node_test`
+    each exit with an error. Their logs hold 2 to 5 TSan reports each, all at
+    `client_server.cpp:78` and `raft_transport.cpp:103`.
+  * After (12:45-12:46): those four, plus `raft_node_cluster_test`,
+    `read_after_failover_test`, `read_barrier_test`,
+    `deposed_leader_read_test`, `test_client_router`,
+    `test_raft_group_client` and `test_wal_stdio`: 11 / 11 pass, with 0 TSan
+    reports in their logs.
+* `raft_transport_test`, `test_start_stop_cycles_are_prompt_and_reuse_the_port`
+  (new): 100 Start/Stop cycles on one port. Every 10th cycle has a peer
+  connecting just before Stop. Each Stop must return within 500 ms.
+* 20-run loops after the fix: `raft_transport_test`, `client_server_test`,
+  `raft_node_cluster_test`, `metadata_group_test`, `shard_node_test`,
+  `multi_shard_test`.
+
+An unexplained observation, recorded honestly. Right after building the
+fix (in a separate worktree, while other test loops ran), `raft_transport_test`
+failed 4 runs in a row, always in its FIRST test
+(`test_basic_send_and_receive`: the message did not arrive within 2 s).
+It then passed 10 / 10, 30 / 30 idle, 20 / 20 under 10 busy `yes` processes,
+and in the 20-run loop above. The pre-fix binary also passed 30 / 30 and
+20 / 20 under the same conditions. A debug build showed the connection
+accepted and the frame decoded and delivered. I could not reproduce the
+failure, so its cause is unknown.

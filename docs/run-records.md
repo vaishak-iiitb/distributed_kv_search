@@ -40,3 +40,25 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 12:34 | b40cd8f | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 4 | Darwin arm64 |
 | 2026-12-12 12:40 | b40cd8f | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 383 | Darwin arm64 |
 | 2026-12-12 12:42 | b40cd8f | uncommitted changes | `env SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 99 | Darwin arm64 |
+| 2026-12-12 12:43 | b700be4 | uncommitted changes | `env TSAN=thread ./client_server_test` | 1 | 0 | 1 | 134x1 | 0 | Darwin arm64 |
+| 2026-12-12 12:43 | b700be4 | uncommitted changes | `env TSAN=thread ./raft_transport_test` | 1 | 0 | 1 | 134x1 | 1 | Darwin arm64 |
+| 2026-12-12 12:43 | b700be4 | uncommitted changes | `env TSAN=thread ./metadata_group_test` | 1 | 0 | 1 | 134x1 | 3 | Darwin arm64 |
+| 2026-12-12 12:43 | b700be4 | uncommitted changes | `env TSAN=thread ./shard_node_test` | 1 | 0 | 1 | 134x1 | 4 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./client_server_test` | 1 | 1 | 0 | 0x1 | 2 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./raft_transport_test` | 1 | 1 | 0 | 0x1 | 2 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./metadata_group_test` | 1 | 1 | 0 | 0x1 | 3 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./shard_node_test` | 1 | 1 | 0 | 0x1 | 4 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./raft_node_cluster_test` | 1 | 1 | 0 | 0x1 | 3 | Darwin arm64 |
+| 2026-12-12 12:45 | b700be4 | uncommitted changes | `env TSAN=thread ./read_after_failover_test` | 1 | 1 | 0 | 0x1 | 7 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `env TSAN=thread ./read_barrier_test` | 1 | 1 | 0 | 0x1 | 13 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `env TSAN=thread ./deposed_leader_read_test` | 1 | 1 | 0 | 0x1 | 11 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `env TSAN=thread ./test_client_router` | 1 | 1 | 0 | 0x1 | 2 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `env TSAN=thread ./test_raft_group_client` | 1 | 1 | 0 | 0x1 | 3 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `env TSAN=thread ./test_wal_stdio` | 1 | 1 | 0 | 0x1 | 4 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `./raft_transport_test` | 20 | 20 | 0 | 0x20 | 9 | Darwin arm64 |
+| 2026-12-12 12:46 | b700be4 | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 3 | Darwin arm64 |
+| 2026-12-12 12:47 | b700be4 | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 30 | Darwin arm64 |
+| 2026-12-12 12:48 | b700be4 | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 75 | Darwin arm64 |
+| 2026-12-12 12:49 | b700be4 | uncommitted changes | `./shard_node_test` | 20 | 20 | 0 | 0x20 | 51 | Darwin arm64 |
+| 2026-12-12 12:51 | b700be4 | uncommitted changes | `env SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 102 | Darwin arm64 |
+| 2026-12-12 13:00 | b700be4 | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 380 | Darwin arm64 |

@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "net/stoppable_accept.h"
 #include "net/thread_pool.h"
 #include "raft/rpc.h"
 
@@ -67,7 +68,10 @@ private:
     std::map<NodeId, PeerAddress> peers_;
     MessageHandler on_message_;
 
+    // Written in Start() before the accept thread exists, closed in Stop()
+    // after it is joined: never touched by two threads at once.
     int listen_fd_ = -1;
+    net::AcceptStopper accept_stopper_;
     std::atomic<bool> running_{false};
     std::thread accept_thread_;
 

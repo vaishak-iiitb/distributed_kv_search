@@ -24,6 +24,7 @@ add_library(net
 src/net/thread_pool.cpp
 src/net/tcp_server.cpp
 src/net/line_client.cpp
+src/net/stoppable_accept.cpp
 
 )
 target_include_directories(net PUBLIC src)

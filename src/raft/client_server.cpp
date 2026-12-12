@@ -64,6 +64,12 @@ bool ClientServer::Start() {
         return false;
     }
 
+    if (!accept_stopper_.Open()) {
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+
     running_ = true;
     accept_thread_ = std::thread(&ClientServer::AcceptLoop, this);
     return true;
@@ -72,12 +78,15 @@ bool ClientServer::Start() {
 void ClientServer::Stop() {
     if (!running_.exchange(false)) return;
 
+    // Wake the accept thread and wait for it BEFORE closing the listening
+    // socket: closing it first raced with accept() reading listen_fd_.
+    accept_stopper_.Signal();
+    if (accept_thread_.joinable()) accept_thread_.join();
+    accept_stopper_.Close();
     if (listen_fd_ >= 0) {
-        ::shutdown(listen_fd_, SHUT_RDWR);
         ::close(listen_fd_);
         listen_fd_ = -1;
     }
-    if (accept_thread_.joinable()) accept_thread_.join();
 
     {
         std::lock_guard<std::mutex> lock(inbound_mutex_);
@@ -90,15 +99,10 @@ void ClientServer::Stop() {
 }
 
 void ClientServer::AcceptLoop() {
-    while (running_) {
-        sockaddr_in client_addr{};
-        socklen_t len = sizeof(client_addr);
-        const int client_fd =
-            ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&client_addr), &len);
-        if (client_fd < 0) {
-            if (!running_) break;
-            continue;
-        }
+    // Returns -1 only once Stop() has signalled (see net/stoppable_accept.h).
+    while (true) {
+        const int client_fd = accept_stopper_.Accept(listen_fd_);
+        if (client_fd < 0) break;
         pool_.Enqueue([this, client_fd] { HandleClient(client_fd); });
     }
 }
