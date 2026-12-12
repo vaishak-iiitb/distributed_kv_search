@@ -1,0 +1,15 @@
+diff --git a/src/raft/raft_node.cpp b/src/raft/raft_node.cpp
+index d99636e..31d3321 100644
+--- a/src/raft/raft_node.cpp
++++ b/src/raft/raft_node.cpp
+@@ -167,8 +167,8 @@ HandleResult RaftNode::AppendLeaderNoopLocked() {
+ 
+ bool RaftNode::ReadBarrierPassedLocked() const {
+     const RaftState& state = node_.state();
+-    return have_barrier_ && state.role == Role::kLeader && state.current_term == barrier_term_ &&
+-           state.commit_index >= barrier_index_ && state.last_applied >= barrier_index_;
++    // MUTATION read-barrier-off: any leader may serve reads at once.
++    return state.role == Role::kLeader;
+ }
+ 
+ void RaftNode::DrivingLoop() {

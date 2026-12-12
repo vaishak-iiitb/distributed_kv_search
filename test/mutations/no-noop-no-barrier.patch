@@ -1,0 +1,25 @@
+diff --git a/src/raft/raft_node.cpp b/src/raft/raft_node.cpp
+index d99636e..5f9700a 100644
+--- a/src/raft/raft_node.cpp
++++ b/src/raft/raft_node.cpp
+@@ -144,7 +144,8 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
+         UpdateKnownLeader(event, durable.result);
+         // Flag #2 fix: a new leader immediately appends an entry of its own
+         // term so that older entries can become committed and applied.
+-        if (durable.result.became_leader) noop_to_send = AppendLeaderNoopLocked();
++        // MUTATION no-noop-no-barrier: pre-fix behaviour (no no-op on election).
++        (void)noop_to_send;
+         result = durable.result;
+         ok = true;
+         state_changed_cv_.notify_all();  // Step 9c — see design notes §3.2
+@@ -167,8 +168,8 @@ HandleResult RaftNode::AppendLeaderNoopLocked() {
+ 
+ bool RaftNode::ReadBarrierPassedLocked() const {
+     const RaftState& state = node_.state();
+-    return have_barrier_ && state.role == Role::kLeader && state.current_term == barrier_term_ &&
+-           state.commit_index >= barrier_index_ && state.last_applied >= barrier_index_;
++    // MUTATION no-noop-no-barrier: any leader may serve reads at once.
++    return state.role == Role::kLeader;
+ }
+ 
+ void RaftNode::DrivingLoop() {

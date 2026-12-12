@@ -154,9 +154,11 @@ target_link_libraries(sharding PUBLIC net Threads::Threads)
 
 add_executable(test_hash_ring test/unit/sharding/test_hash_ring.cpp)
 target_link_libraries(test_hash_ring sharding)
+add_test(NAME test_hash_ring COMMAND test_hash_ring)
 
 add_executable(test_shard_map test/unit/sharding/test_shard_map.cpp)
 target_link_libraries(test_shard_map sharding)
+add_test(NAME test_shard_map COMMAND test_shard_map)
 
 add_executable(test_raft_group_client test/unit/sharding/test_raft_group_client.cpp)
 target_link_libraries(test_raft_group_client sharding)
