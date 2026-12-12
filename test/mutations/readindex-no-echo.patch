@@ -1,0 +1,14 @@
+diff --git a/src/raft/state_machine.cpp b/src/raft/state_machine.cpp
+index d85f83d..724650f 100644
+--- a/src/raft/state_machine.cpp
++++ b/src/raft/state_machine.cpp
+@@ -174,7 +174,8 @@ HandleResult on_append_entries(RaftState& state,
+     AppendEntriesResponse resp;
+     resp.term = state.current_term;
+     // ReadIndex: echo the leader's read round on every reply, success or not.
+-    resp.read_round = req.read_round;
++    // MUTATION readindex-no-echo: followers do not echo the read round.
++    resp.read_round = 0;
+ 
+     if (req.term < state.current_term) {
+         resp.success = false;

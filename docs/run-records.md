@@ -18,3 +18,12 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 10:57 | df4f3e1 | uncommitted changes | `env BUG=E-after-fix ./read_barrier_test` | 20 | 20 | 0 | 0x20 | 250 | Darwin arm64 |
 | 2026-12-12 11:05 | 08cc327 | uncommitted changes | `env STEP3=before-readindex ./deposed_leader_read_test` | 3 | 0 | 3 | 1x3 | 12 | Darwin arm64 |
 | 2026-12-12 11:05 | 08cc327 | uncommitted changes | `env STEP3=before-readindex ./deposed_leader_process_test .` | 10 | 8 | 2 | 0x8 1x2 | 27 | Darwin arm64 |
+| 2026-12-12 11:18 | 6982932 | uncommitted changes | `./deposed_leader_read_test` | 20 | 20 | 0 | 0x20 | 179 | Darwin arm64 |
+| 2026-12-12 11:19 | 6982932 | uncommitted changes | `./deposed_leader_process_test .` | 20 | 20 | 0 | 0x20 | 57 | Darwin arm64 |
+| 2026-12-12 11:23 | 6982932 | uncommitted changes | `./multi_shard_test .` | 20 | 20 | 0 | 0x20 | 244 | Darwin arm64 |
+| 2026-12-12 11:25 | 6982932 | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 123 | Darwin arm64 |
+| 2026-12-12 11:29 | 6982932 | uncommitted changes | `./read_barrier_test` | 20 | 20 | 0 | 0x20 | 251 | Darwin arm64 |
+| 2026-12-12 11:30 | 6982932 | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 30 | Darwin arm64 |
+| 2026-12-12 11:30 | 6982932 | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 15 | Darwin arm64 |
+| 2026-12-12 11:30 | 6982932 | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 4 | Darwin arm64 |
+| 2026-12-12 11:33 | 6982932 | uncommitted changes | `env SANITIZERS=asan+ubsan ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 83 | Darwin arm64 |

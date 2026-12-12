@@ -15,6 +15,9 @@ patch itself.
 | --- | --- |
 | `read-barrier-off` | The flag #2 read barrier: any leader serves reads at once. The election no-op is kept. |
 | `no-noop-no-barrier` | Both halves of the flag #2 fix (the pre-fix code): no no-op on election, no barrier. |
+| `readindex-off` | ReadIndex: a leader serves a read once applied, without a majority round. |
+| `readindex-target-off-by-one` | ReadIndex: a read accepts the round already in flight (sent BEFORE it arrived) instead of the next one. |
+| `readindex-no-echo` | ReadIndex: followers do not echo `read_round`, so no read can ever be confirmed (liveness). |
 
 ## Findings
 
@@ -30,6 +33,16 @@ patch itself.
   the barrier prevents a stale read (rows further down).
 - `read_barrier_test` catches both `read-barrier-off` and
   `no-noop-no-barrier` in 20 / 20 runs each.
+- ReadIndex (Step 3). `deposed_leader_read_test` catches `readindex-off`
+  (10 / 10), `readindex-target-off-by-one` (10 / 10) and `readindex-no-echo`
+  (3 / 3); `read_index_test` catches the off-by-one deterministically.
+- `deposed_leader_process_test` (real processes, SIGSTOP) does NOT catch
+  `readindex-off` (0 / 10 runs). Against the code before ReadIndex it failed
+  2 / 10 runs. The mutated code still sends a heartbeat round, releasing its
+  lock, before reading, and that gives the resumed process time to read the
+  buffered higher-term messages and step down. So that test is a
+  probabilistic, real-process smoke test; the deterministic evidence for
+  ReadIndex is the in-process test.
 
 Rows below are appended by scripts/record_run.sh from real exit codes.
 
@@ -39,3 +52,8 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 10:46 | f8606be | uncommitted changes | `env MUTATION=no-noop-no-barrier ./read_after_failover_test` | 20 | 0 | 20 | 1x20 | 132 | Darwin arm64 |
 | 2026-12-12 11:01 | d77698f | uncommitted changes | `env MUTATION=read-barrier-off ./read_barrier_test` | 20 | 0 | 20 | 1x20 | 183 | Darwin arm64 |
 | 2026-12-12 11:04 | d77698f | uncommitted changes | `env MUTATION=no-noop-no-barrier ./read_barrier_test` | 20 | 0 | 20 | 1x20 | 171 | Darwin arm64 |
+| 2026-12-12 11:08 | 6982932 | uncommitted changes | `env MUTATION=readindex-off ./deposed_leader_read_test` | 10 | 0 | 10 | 1x10 | 40 | Darwin arm64 |
+| 2026-12-12 11:09 | 6982932 | uncommitted changes | `env MUTATION=readindex-off ./deposed_leader_process_test .` | 10 | 10 | 0 | 0x10 | 29 | Darwin arm64 |
+| 2026-12-12 11:09 | 6982932 | uncommitted changes | `env MUTATION=readindex-target-off-by-one ./read_index_test` | 1 | 0 | 1 | 1x1 | 2 | Darwin arm64 |
+| 2026-12-12 11:10 | 6982932 | uncommitted changes | `env MUTATION=readindex-target-off-by-one ./deposed_leader_read_test` | 10 | 0 | 10 | 1x10 | 40 | Darwin arm64 |
+| 2026-12-12 11:15 | 6982932 | uncommitted changes | `env MUTATION=readindex-no-echo ./deposed_leader_read_test` | 3 | 0 | 3 | 1x3 | 297 | Darwin arm64 |

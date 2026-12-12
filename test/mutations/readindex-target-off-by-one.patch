@@ -1,0 +1,14 @@
+diff --git a/src/raft/read_index.cpp b/src/raft/read_index.cpp
+index 20e20c2..90a1620 100644
+--- a/src/raft/read_index.cpp
++++ b/src/raft/read_index.cpp
+@@ -12,7 +12,8 @@ void ReadRounds::ResetAcks() {
+ }
+ 
+ std::uint64_t ReadRounds::RequestRound() {
+-    const std::uint64_t target = sent_ + 1;
++    // MUTATION readindex-target-off-by-one: accept the round already in flight.
++    const std::uint64_t target = sent_;
+     wanted_ = std::max(wanted_, target);
+     return target;
+ }

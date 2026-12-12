@@ -1,0 +1,16 @@
+diff --git a/src/raft/raft_node.cpp b/src/raft/raft_node.cpp
+index 47eac5e..827dc1c 100644
+--- a/src/raft/raft_node.cpp
++++ b/src/raft/raft_node.cpp
+@@ -450,8 +450,9 @@ RaftNode::ReadResult RaftNode::GetFromLeader(const std::string& key, Duration ti
+                node_.state().current_term == read_term;
+     };
+     const auto safe_to_read = [&] {
+-        return read_rounds_.Confirmed(cluster_size_) >= target_round &&
+-               node_.state().last_applied >= read_index;
++        // MUTATION readindex-off: no majority round, serve once applied.
++        (void)target_round;
++        return node_.state().last_applied >= read_index;
+     };
+     state_changed_cv_.wait_until(lock, deadline, [&] { return !still_leader() || safe_to_read(); });
+     if (!still_leader()) {
