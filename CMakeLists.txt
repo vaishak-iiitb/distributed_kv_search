@@ -248,3 +248,9 @@ add_executable(deposed_leader_process_test test/integration/deposed_leader_proce
 target_link_libraries(deposed_leader_process_test PRIVATE sharding)
 add_dependencies(deposed_leader_process_test kv_metadata_server)
 add_test(NAME deposed_leader_process_test COMMAND deposed_leader_process_test)
+
+# ---- Step 4: live shard-map refresh ----
+# See docs/phase3/live-map-refresh.md.
+add_executable(test_map_update test/unit/sharding/test_map_update.cpp)
+target_link_libraries(test_map_update PRIVATE shard_node)
+add_test(NAME test_map_update COMMAND test_map_update)

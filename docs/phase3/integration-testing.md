@@ -71,9 +71,10 @@ Shard map: version 1, 2 shards x 3 nodes, 64 vnodes per shard.
 | --- | --- | --- |
 | 1 boot | start metadata group; start shard nodes BEFORE any map exists; publish map; wait until each shard commits a canary write | shard nodes wait for a map instead of failing; publish works against a real group; "ready" means a real commit, not an open port |
 | 2 routing | 200 keys via `ClientRouter`; read back via router; read each key directly from its owner; ask the non-owning shard about a sample of keys | consistent-hash routing end to end; owner has the data; the other shard answers `WRONG_SHARD 1` with the right map version over the real wire |
-| 3 shard crash | for EACH shard: find its current leader with the `LEADER` probe and SIGKILL it; read all 200 keys; write 10 new keys to that shard; restart the node. Then 5 rounds of: acknowledged Put, SIGKILL the leader IMMEDIATELY, read the key back | a shard survives losing its leader; committed data stays readable; a crashed node restarts from its persisted state; **a client that was told OK can read its own write after a leader change (flag #2)** |
-| 4 metadata crash | find the metadata leader and SIGKILL it; a FRESH router refreshes the map and routes | the map stays available after losing the metadata leader |
-| 5 shutdown | SIGTERM everything still running; every process must exit 0 | both launchers stop cleanly (ClientServer stopped before RaftNode) |
+| 3 live map refresh | while a writer thread Puts through the router, publish a safe map (version bump); wait until all 6 shard nodes report it in `WRONG_SHARD`; read every acknowledged write back. Publish an unsafe map (vnodes x2); a fresh router that uses it reads all 200 keys. Publish a safe map again | nodes follow a safe map under load without losing an acknowledged write; an unsafe map is refused by every node (one `ERROR` line each in its log) and a client using it gets errors for moved keys, never a wrong answer. See [live-map-refresh.md](live-map-refresh.md) |
+| 4 shard crash | for EACH shard: find its current leader with the `LEADER` probe and SIGKILL it; read all 200 keys; write 10 new keys to that shard; restart the node. Then 5 rounds of: acknowledged Put, SIGKILL the leader IMMEDIATELY, read the key back | a shard survives losing its leader; committed data stays readable; a crashed node restarts from its persisted state; **a client that was told OK can read its own write after a leader change (flag #2)** |
+| 5 metadata crash | find the metadata leader and SIGKILL it; a FRESH router refreshes the map and routes | the map stays available after losing the metadata leader |
+| 6 shutdown | SIGTERM everything still running; every process must exit 0 | both launchers stop cleanly (ClientServer stopped before RaftNode) |
 
 SIGKILL models a crash (no cleanup runs). SIGTERM models an orderly stop.
 
@@ -175,18 +176,21 @@ and append, exec failure (exit 127), destructor cleanup, port check.
    simulates flag #2 (a non-highest node answers NOT\_FOUND for the
    write-then-kill keys) made the test fail with the flag #2 explanation,
    stop at the first failure, keep its logs, and leave no processes.
-4. Against the real binaries, Apple M1 MacBook Air (macOS). Runs are
-   recorded in the table below. Rows before the write-then-kill rounds
-   existed kill the leader (or node 0) seconds after the last write, so they
-   do not exercise the flag #2 window.
+4. Against the real binaries, Apple M1 MacBook Air (macOS).
 
-| Date | Runs | Passed | Notes |
+**The table below was typed by hand** before `scripts/record_run.sh` existed.
+It is kept as project history, not as evidence: no row can be traced back
+to a recorded exit code. Rows before the write-then-kill rounds existed
+kill the leader (or node 0) seconds after the last write, so they do not
+exercise the flag #2 window. Generated records, computed from real exit
+codes, are in [../run-records.md](../run-records.md) and
+[flake-loop-log.md](flake-loop-log.md).
+
+| Date | Runs | Passed | Notes (hand-recorded) |
 | --- | --- | --- | --- |
 | 2026-10-13 | 1 | 1 | first real run, fixed-node kills |
 | 2026-10-14 | 2 | 2 | default binary dir and explicit `$PWD` argument, fixed-node kills |
 | 2026-10-14 | 10 | 10 | loop, fixed-node kills |
 | 2026-10-14 | 11 | 11 | leader-targeted kills (shard 0 leader node 0, shard 1 leader node 2, metadata leader node 1), WITHOUT write-then-kill rounds |
-
-​
-   | 2026-10-14 | 11 | 0 | write-then-kill rounds FAILED every run: acknowledged write unreadable after immediate leader kill (flag #2 confirmed) |
-   | 2026-10-18 | 10 | 10 | after flag #2 fix (leader no-op + read barrier) |
+| 2026-10-14 | 11 | 0 | write-then-kill rounds FAILED every run: acknowledged write unreadable after immediate leader kill (flag #2 confirmed) |
+| 2026-10-18 | 10 | 10 | after flag #2 fix (leader no-op + read barrier) |

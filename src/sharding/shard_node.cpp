@@ -1,6 +1,7 @@
 #include "sharding/shard_node.h"
 
 #include <filesystem>
+#include <iostream>
 #include <map>
 #include <thread>
 
@@ -52,13 +53,143 @@ const char* ToString(StartStatus status) {
     return "unknown";
 }
 
+MapUpdateVerdict EvaluateMapUpdate(const ShardMap& current, const ShardMap& candidate,
+                                   ShardId self) {
+    MapUpdateVerdict v;
+    if (candidate.version <= current.version) {
+        v.decision = MapUpdateDecision::kIgnoreNotNewer;
+        return v;
+    }
+    const std::string label = "map v" + std::to_string(candidate.version);
+    std::string err;
+    if (!candidate.Validate(&err)) {
+        v.decision = MapUpdateDecision::kRefuseBadMap;
+        v.reason = label + " fails validation: " + err;
+        return v;
+    }
+
+    // Our own shard: same nodes, same order, same addresses.
+    if (candidate.Find(self) == nullptr) {
+        v.decision = MapUpdateDecision::kRefuseMembershipChange;
+        v.reason = label + " removes shard " + std::to_string(self) + " (this node's shard)";
+        return v;
+    }
+    if (!SameShardMembers(current, candidate, self)) {
+        v.decision = MapUpdateDecision::kRefuseMembershipChange;
+        v.reason = label + " changes the node list of shard " + std::to_string(self) +
+                   "; Raft membership changes are not supported (node order is identity)";
+        return v;
+    }
+
+    // Key ownership: the ring is a function of vnodes and the set of shard ids.
+    if (!SameKeyOwnership(current, candidate)) {
+        v.decision = MapUpdateDecision::kRefuseOwnershipChange;
+        v.reason = label + " moves keys between shards (vnodes " + std::to_string(current.vnodes) +
+                   " -> " + std::to_string(candidate.vnodes) + ", " +
+                   std::to_string(current.shards.size()) + " -> " +
+                   std::to_string(candidate.shards.size()) +
+                   " shards); there is no data migration, so this would lose data";
+        return v;
+    }
+
+    v.decision = MapUpdateDecision::kAccept;
+    return v;
+}
+
 ShardNode::ShardNode(ShardNodeConfig config) : config_(std::move(config)) {}
 
 ShardNode::~ShardNode() { Stop(); }
 
 void ShardNode::Stop() {
+    // The refresh thread calls into client_server_, so it goes first.
+    {
+        std::lock_guard<std::mutex> lock(refresh_mutex_);
+        stopping_ = true;
+    }
+    refresh_cv_.notify_all();
+    if (refresh_thread_.joinable()) refresh_thread_.join();
     if (client_server_) client_server_->Stop();
     if (raft_node_) raft_node_->Stop();
+}
+
+std::string ShardNode::last_refusal() {
+    std::lock_guard<std::mutex> lock(refresh_mutex_);
+    return last_refusal_;
+}
+
+void ShardNode::Log(const std::string& line) {
+    if (config_.log) {
+        config_.log(line);
+    } else {
+        std::cerr << line << std::endl;
+    }
+}
+
+void ShardNode::InstallKeyGuard(const ShardMap& map) {
+    // The lambda owns its ring and version. Requests already inside the old
+    // guard finish with the old one; new requests see the new one.
+    const std::shared_ptr<const HashRing> ring = map.BuildRing();
+    const ShardId self = config_.shard_id;
+    const std::uint64_t version = map.version;
+    client_server_->SetKeyGuard([ring, self, version](const std::string& key) -> std::string {
+        const std::optional<ShardId> owner = ring->Lookup(key);
+        if (owner.has_value() && *owner == self) return "";
+        return "WRONG_SHARD " + std::to_string(version) + "\n";
+    });
+}
+
+void ShardNode::RefreshLoop() {
+    MetadataClient metadata(config_.metadata_endpoints, config_.refresh_options);
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lock(refresh_mutex_);
+            refresh_cv_.wait_for(lock, config_.map_refresh_interval, [this] { return stopping_; });
+            if (stopping_) return;
+        }
+
+        const MetadataClient::FetchResult fetched = metadata.Fetch();
+        if (fetched.status != MetadataClient::FetchStatus::kOk) continue;  // try again next tick
+        if (fetched.version <= current_map_.version) continue;              // nothing new
+
+        ShardMap candidate;
+        MapUpdateVerdict verdict;
+        if (ShardMap::Decode(fetched.encoded_map, &candidate) != DecodeStatus::kOk ||
+            candidate.version != fetched.version) {
+            verdict.decision = MapUpdateDecision::kRefuseBadMap;
+            verdict.reason = "map v" + std::to_string(fetched.version) + " failed to decode";
+        } else {
+            verdict = EvaluateMapUpdate(current_map_, candidate, config_.shard_id);
+        }
+
+        switch (verdict.decision) {
+            case MapUpdateDecision::kIgnoreNotNewer:
+                break;
+            case MapUpdateDecision::kAccept:
+                InstallKeyGuard(candidate);
+                Log("INFO shard " + std::to_string(config_.shard_id) + " node " +
+                    std::to_string(config_.node_index) + ": map v" +
+                    std::to_string(current_map_.version) + " -> v" + std::to_string(candidate.version));
+                current_map_ = candidate;
+                map_version_.store(candidate.version);
+                maps_accepted_.fetch_add(1);
+                break;
+            default:
+                // Keep serving with the current map. Report each refused
+                // version once, not once per tick.
+                if (fetched.version != last_refused_version_) {
+                    last_refused_version_ = fetched.version;
+                    maps_refused_.fetch_add(1);
+                    {
+                        std::lock_guard<std::mutex> lock(refresh_mutex_);
+                        last_refusal_ = verdict.reason;
+                    }
+                    Log("ERROR shard " + std::to_string(config_.shard_id) + " node " +
+                        std::to_string(config_.node_index) + ": refusing " + verdict.reason +
+                        "; still serving map v" + std::to_string(current_map_.version));
+                }
+                break;
+        }
+    }
 }
 
 StartStatus ShardNode::Start() {
@@ -180,16 +311,8 @@ StartStatus ShardNode::Start() {
                                                           std::move(client_peers));
 
     // Install the guard BEFORE Start(): there must be no moment at which the
-    // port is open and unguarded. The lambda owns a reference to the ring, so
-    // a later live-refresh step can swap in a new guard without invalidating
-    // requests already in flight.
-    const ShardId self = config_.shard_id;
-    const std::uint64_t version = map.version;
-    client_server_->SetKeyGuard([ring, self, version](const std::string& key) -> std::string {
-        const std::optional<ShardId> owner = ring->Lookup(key);
-        if (owner.has_value() && *owner == self) return "";
-        return "WRONG_SHARD " + std::to_string(version) + "\n";
-    });
+    // port is open and unguarded.
+    InstallKeyGuard(map);
 
     if (!client_server_->Start()) {
         detail_ = "ClientServer::Start() failed (is port " + std::to_string(own_client_port) +
@@ -200,7 +323,11 @@ StartStatus ShardNode::Start() {
         return StartStatus::kClientServerStartFailed;
     }
 
-    map_version_ = map.version;
+    map_version_.store(map.version);
+    current_map_ = map;
+    if (config_.map_refresh_interval.count() > 0) {
+        refresh_thread_ = std::thread(&ShardNode::RefreshLoop, this);
+    }
     return StartStatus::kOk;
 }
 

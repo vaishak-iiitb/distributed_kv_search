@@ -38,4 +38,15 @@ struct ShardMap {
   static DecodeStatus Decode(std::string_view text, ShardMap* out);
 };
 
+// True if every key has the same owner under both maps. The ring is built
+// from exactly vnodes and the SET of shard ids (BuildRing), so comparing
+// those two is exact, not a heuristic. There is no data migration, so a map
+// change for which this is false would make data unreachable.
+bool SameKeyOwnership(const ShardMap& a, const ShardMap& b);
+
+// True if shard `id` exists in both maps with the same nodes, in the same
+// order, at the same addresses. Position in the list is the Raft NodeId and
+// there are no Raft membership changes, so anything else is unsupported.
+bool SameShardMembers(const ShardMap& a, const ShardMap& b, ShardId id);
+
 }  // namespace sharding

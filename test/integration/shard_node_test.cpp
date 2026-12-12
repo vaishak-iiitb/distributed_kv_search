@@ -343,6 +343,92 @@ void test_cancel_interrupts_a_waiting_start() {
 
 }  // namespace
 
+// Step 4: live map refresh. One node of shard 0 (no leader needed: the key
+// guard answers before Raft is involved). The fake metadata store is changed
+// under the running node; the node must follow compatible maps, refuse the
+// rest with one ERROR line each, and keep serving its current map.
+void test_live_map_refresh_accepts_safe_maps_and_refuses_others() {
+    const int kBase = 20000;
+    const std::string dir = "shard_node_test_data_g";
+    Clean(dir);
+
+    FakeMetadataStore store;
+    store.Set(MakeMap(1, kBase).Encode());
+    FakeLineServer metadata([&store](const std::string& l) { return store.Handle(l); });
+
+    std::mutex log_mu;
+    std::vector<std::string> log;
+    ShardNodeConfig config = BaseConfig(metadata, dir, 0, 0);
+    config.map_refresh_interval = std::chrono::milliseconds(50);
+    config.log = [&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(log_mu);
+        log.push_back(line);
+    };
+    ShardNode node(config);
+    CHECK(node.Start() == StartStatus::kOk);
+    CHECK(node.map_version() == 1);
+
+    // A key shard 0 does NOT own: its WRONG_SHARD reply carries the version
+    // the node enforces.
+    const auto ring = MakeMap(1, kBase).BuildRing();
+    std::string theirs;
+    for (int i = 0; i < 1000 && theirs.empty(); ++i) {
+        if (ring->Lookup("key-" + std::to_string(i)) == 1u) theirs = "key-" + std::to_string(i);
+    }
+    const auto wrong_shard_reply = [&] {
+        const auto r = net::LineClient::RoundTrip("127.0.0.1", ClientPort(kBase, 0, 0), "GET " + theirs, 1000);
+        return r.has_value() ? *r : std::string("<no reply>");
+    };
+    CHECK(wrong_shard_reply() == "WRONG_SHARD 1");
+
+    // v2: same topology, version bump -> accepted.
+    store.Set(MakeMap(2, kBase).Encode());
+    CHECK(WaitUntil([&] { return node.map_version() == 2; }, std::chrono::milliseconds(3000)));
+    CHECK(wrong_shard_reply() == "WRONG_SHARD 2");
+    CHECK(node.maps_accepted() == 1);
+
+    // v3: vnodes changed -> keys would move between shards -> refused.
+    sharding::ShardMap v3 = MakeMap(3, kBase);
+    v3.vnodes = 128;
+    store.Set(v3.Encode());
+    CHECK(WaitUntil([&] { return node.maps_refused() == 1; }, std::chrono::milliseconds(3000)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // several more ticks
+    CHECK(node.map_version() == 2);
+    CHECK(node.maps_refused() == 1);  // reported once, not once per tick
+    CHECK(node.last_refusal().find("moves keys between shards") != std::string::npos);
+    CHECK(wrong_shard_reply() == "WRONG_SHARD 2");
+
+    // v4: our own shard's node 2 moved -> membership change -> refused.
+    sharding::ShardMap v4 = MakeMap(4, kBase);
+    v4.shards[0].nodes[2].raft_addr = "127.0.0.1:1";
+    store.Set(v4.Encode());
+    CHECK(WaitUntil([&] { return node.maps_refused() == 2; }, std::chrono::milliseconds(3000)));
+    CHECK(node.last_refusal().find("node list of shard 0") != std::string::npos);
+    CHECK(node.map_version() == 2);
+
+    // v5: only shard 1's addresses changed -> safe -> accepted (and it is
+    // compared with v2, the map in force, not with the refused v3/v4).
+    sharding::ShardMap v5 = MakeMap(5, kBase);
+    v5.shards[1].nodes[0].client_addr = "127.0.0.1:2";
+    store.Set(v5.Encode());
+    CHECK(WaitUntil([&] { return node.map_version() == 5; }, std::chrono::milliseconds(3000)));
+    CHECK(wrong_shard_reply() == "WRONG_SHARD 5");
+
+    // An OLDER map reappearing (e.g. a lagging metadata read) is ignored.
+    store.Set(MakeMap(4, kBase).Encode());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(node.map_version() == 5);
+
+    {
+        std::lock_guard<std::mutex> lock(log_mu);
+        int errors = 0;
+        for (const auto& line : log) errors += line.rfind("ERROR", 0) == 0 ? 1 : 0;
+        CHECK(errors == 2);
+    }
+    node.Stop();
+    Clean(dir);
+}
+
 int main() {
     test_nodes_start_and_enforce_ownership();
     test_start_waits_for_a_late_published_map();
@@ -350,6 +436,7 @@ int main() {
     test_unreachable_metadata_group_times_out();
     test_bad_inputs_are_rejected_before_anything_starts();
     test_cancel_interrupts_a_waiting_start();
+    test_live_map_refresh_accepts_safe_maps_and_refuses_others();
 
     if (g_failures == 0) {
         std::printf("shard_node_test: all checks passed\n");

@@ -9,7 +9,14 @@
 //   2  routing      200 keys through ClientRouter; each is readable from its
 //                   owning shard directly, and a non-owning shard answers
 //                   WRONG_SHARD <map version> for it
-//   3  shard crash  for EACH shard: find its current LEADER (via the LEADER
+//   3  live map     while a writer runs, publish a SAFE new map (version
+//      refresh      bump): all 6 shard nodes must switch to it (seen in their
+//                   WRONG_SHARD replies) and no acknowledged write may be
+//                   lost. Then publish an UNSAFE map (vnodes x2, keys would
+//                   move, there is no migration): every node must refuse it
+//                   (one ERROR log line each) and a router that uses it must
+//                   get errors, never wrong answers. Restore a safe map.
+//   4  shard crash  for EACH shard: find its current LEADER (via the LEADER
 //                   probe) and SIGKILL it. The shard keeps serving every old
 //                   key and accepts new writes (2 of 3 is a majority);
 //                   restart the node: it rejoins and the shard keeps serving.
@@ -18,9 +25,9 @@
 //                   back. This is the narrow window where followers may not
 //                   yet have learned the commit index (heartbeats are 50 ms
 //                   apart), so a new leader must not serve a stale read
-//   4  meta crash   find the metadata group's LEADER and SIGKILL it: a FRESH
+//   5  meta crash   find the metadata group's LEADER and SIGKILL it: a FRESH
 //                   router can still fetch the map and route
-//   5  shutdown     SIGTERM everything left: every process must exit 0
+//   6  shutdown     SIGTERM everything left: every process must exit 0
 //                   (this exercises the stop-ClientServer-before-RaftNode
 //                   ordering in both launchers)
 //
@@ -32,6 +39,9 @@
 //   process are kept in the printed work dir when the test fails.
 
 #include <algorithm>
+#include <atomic>
+#include <fstream>
+#include <sstream>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -231,7 +241,7 @@ void SpawnProcesses(Cluster* c) {
                 c->bin_dir + "/kv_shard_server",
                 std::vector<std::string>{"--shard", std::to_string(s), "--node", std::to_string(n),
                                          "--metadata", meta_list, "--data-dir",
-                                         c->work_dir + "/shard"},
+                                         c->work_dir + "/shard", "--map-refresh-ms", "100"},
                 logs + "/shard" + std::to_string(s) + "_node" + std::to_string(n) + ".log"));
         }
     }
@@ -250,7 +260,7 @@ RaftGroupClientOptions QuickOptions() {
 // ---------------------------------------------------------------------------
 
 bool PhaseBoot(Cluster& c) {
-    std::cout << "[1/5] boot: metadata group, shard nodes waiting, publish, elections\n";
+    std::cout << "[1/6] boot: metadata group, shard nodes waiting, publish, elections\n";
 
     for (auto& p : c.meta) CHECK(p->Start());
     // Shard nodes start BEFORE any map is published: they must sit in their
@@ -305,7 +315,7 @@ bool PhaseBoot(Cluster& c) {
 }
 
 bool PhaseRouting(Cluster& c, ClientRouter& router) {
-    std::cout << "[2/5] routing: " << kNumKeys << " keys, ownership enforced on the wire\n";
+    std::cout << "[2/6] routing: " << kNumKeys << " keys, ownership enforced on the wire\n";
 
     std::vector<int> per_shard(kNumShards, 0);
     int put_failures = 0;
@@ -367,6 +377,154 @@ bool PhaseRouting(Cluster& c, ClientRouter& router) {
         }
     }
     CHECK(direct_failures == 0);
+    return g_failures == 0;
+}
+
+// Version a shard node enforces, read off the wire: ask it for a key its
+// shard does NOT own and parse "WRONG_SHARD <v>". 0 if it did not say so.
+std::uint64_t NodeMapVersion(const Cluster& c, int shard, int node) {
+    const std::string key = KeyOwnedBy(c, static_cast<ShardId>((shard + 1) % kNumShards), "probe-");
+    const auto reply = net::LineClient::RoundTrip("127.0.0.1", ShardClientPort(shard, node), "GET " + key, 1000);
+    if (!reply || reply->rfind("WRONG_SHARD ", 0) != 0) {
+        std::fprintf(stderr, "map-version probe of shard %d node %d: %s\n", shard, node,
+                     reply ? reply->c_str() : "no response");
+        return 0;
+    }
+    return std::strtoull(reply->c_str() + 12, nullptr, 10);
+}
+
+bool AllShardNodesAt(const Cluster& c, std::uint64_t version) {
+    for (int s = 0; s < kNumShards; ++s) {
+        for (int n = 0; n < kNodesPerShard; ++n) {
+            if (NodeMapVersion(c, s, n) != version) return false;
+        }
+    }
+    return true;
+}
+
+bool PublishMap(const Cluster& c, const sharding::ShardMap& map) {
+    sharding::MetadataClient metadata(c.meta_endpoints, QuickOptions());
+    const auto r = metadata.Publish(map.Encode());
+    if (r.status != sharding::MetadataClient::PublishStatus::kOk) {
+        std::fprintf(stderr, "publish v%llu failed: %s\n", static_cast<unsigned long long>(map.version),
+                     r.detail.c_str());
+        return false;
+    }
+    return true;
+}
+
+int CountLogLines(const std::string& path, const std::string& needle) {
+    std::ifstream in(path);
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) n += line.find(needle) != std::string::npos ? 1 : 0;
+    return n;
+}
+
+bool PhaseLiveMapRefresh(Cluster& c, ClientRouter& router) {
+    std::cout << "[3/6] live map refresh: safe map under write load, unsafe map refused\n";
+
+    // (a) A safe new map (version bump, same topology) while a writer runs.
+    std::atomic<bool> stop{false};
+    std::vector<int> acked;
+    int write_failures = 0;
+    // The writer is paced (one Put every 5 ms, about 200/s). LineClient opens
+    // a fresh TCP connection per request, and every closed connection holds
+    // an ephemeral port in TIME_WAIT for 2*MSL (30 s on macOS; the range is
+    // 49152-65535, 16384 ports). An unpaced writer did 10-12k Puts here and,
+    // with the read-back below (two connections per Get), sampled 14.7k
+    // TIME_WAIT sockets: connect() then failed with EADDRNOTAVAIL, which shows
+    // up as "no response" from healthy servers. Pacing keeps the property
+    // under test (writes keep succeeding while the map changes) and stays
+    // inside the port budget.
+    std::thread writer([&] {
+        for (int i = 0; !stop.load(); ++i) {
+            if (i > 0) std::this_thread::sleep_for(milliseconds(5));
+            const auto r = router.Put("live-" + std::to_string(i), "lv-" + std::to_string(i));
+            if (r.status == RaftGroupClient::Status::kOk) {
+                acked.push_back(i);
+            } else {
+                ++write_failures;
+                std::fprintf(stderr, "live Put %d: status %d (%s)\n", i, static_cast<int>(r.status),
+                             r.detail.c_str());
+            }
+        }
+    });
+    std::this_thread::sleep_for(milliseconds(300));
+    sharding::ShardMap safe = c.map;
+    safe.version = c.map.version + 1;
+    CHECK(PublishMap(c, safe));
+    const bool converged = harness::WaitUntil([&] { return AllShardNodesAt(c, safe.version); },
+                                              milliseconds(10000), milliseconds(100));
+    CHECK(converged);
+    std::this_thread::sleep_for(milliseconds(300));
+    stop.store(true);
+    writer.join();
+    std::cout << "      v" << safe.version << " published under load: all 6 nodes "
+              << (converged ? "switched" : "did NOT switch") << "; " << acked.size()
+              << " writes acknowledged, " << write_failures << " failed\n";
+    CHECK(write_failures == 0);
+    CHECK(acked.size() >= 10);
+    int lost = 0;
+    for (int i : acked) {
+        const auto r = router.Get("live-" + std::to_string(i));
+        if (r.status != RaftGroupClient::Status::kOk || r.value != "lv-" + std::to_string(i)) ++lost;
+    }
+    CHECK(lost == 0);
+    c.map = safe;
+
+    // (b) An UNSAFE map: doubling vnodes moves keys between shards, and there
+    // is no data migration. Every shard node must refuse it and keep v(safe).
+    sharding::ShardMap unsafe = c.map;
+    unsafe.version = c.map.version + 1;
+    unsafe.vnodes = c.map.vnodes * 2;
+    CHECK(PublishMap(c, unsafe));
+    std::this_thread::sleep_for(milliseconds(1500));  // many refresh ticks
+    CHECK(AllShardNodesAt(c, safe.version));
+    int refusal_lines = 0;
+    for (int s = 0; s < kNumShards; ++s) {
+        for (int n = 0; n < kNodesPerShard; ++n) {
+            refusal_lines += CountLogLines(c.shards[s][n]->log_path(),
+                                           "ERROR shard " + std::to_string(s) + " node " +
+                                               std::to_string(n) + ": refusing map v" +
+                                               std::to_string(unsafe.version));
+        }
+    }
+    CHECK(refusal_lines == kNumShards * kNodesPerShard);  // one ERROR line per node, not per tick
+
+    // A router that fetched the unsafe map routes some keys to their NEW
+    // owner, which refuses them. It must get an error, never a wrong answer.
+    ClientRouter fresh(c.meta_endpoints);
+    CHECK(fresh.Refresh().status == ClientRouter::RefreshStatus::kOk);
+    CHECK(fresh.map_version() == unsafe.version);
+    const auto unsafe_ring = unsafe.BuildRing();
+    int moved = 0, wrong_answers = 0;
+    for (int i = 0; i < kNumKeys; ++i) {
+        const std::string key = KeyName(i);
+        const bool key_moved = *unsafe_ring->Lookup(key) != OwnerOf(c, key);
+        moved += key_moved ? 1 : 0;
+        const auto r = fresh.Get(key);
+        const bool correct = r.status == RaftGroupClient::Status::kOk && r.value == ValueFor(i);
+        const bool refused = r.status == RaftGroupClient::Status::kError;
+        if (!(correct || (key_moved && refused))) {
+            ++wrong_answers;
+            std::fprintf(stderr, "unsafe-map Get %s (moved=%d): status %d value '%s' (%s)\n", key.c_str(),
+                         key_moved ? 1 : 0, static_cast<int>(r.status), r.value.c_str(), r.detail.c_str());
+        }
+    }
+    std::cout << "      v" << unsafe.version << " (vnodes x2) refused by all nodes; a router using it: "
+              << moved << "/" << kNumKeys << " keys moved, all refused, " << wrong_answers
+              << " wrong answers\n";
+    CHECK(moved > 0);
+    CHECK(wrong_answers == 0);
+
+    // (c) Restore a safe map so later phases (and fresh routers) work.
+    sharding::ShardMap restored = c.map;
+    restored.version = unsafe.version + 1;
+    CHECK(PublishMap(c, restored));
+    CHECK(harness::WaitUntil([&] { return AllShardNodesAt(c, restored.version); }, milliseconds(10000),
+                             milliseconds(100)));
+    c.map = restored;
     return g_failures == 0;
 }
 
@@ -477,7 +635,7 @@ bool PhaseWriteThenKill(Cluster& c, ClientRouter& router, int shard) {
 }
 
 bool PhaseShardCrashes(Cluster& c, ClientRouter& router) {
-    std::cout << "[3/5] shard crash: SIGKILL each shard's LEADER in turn, keep serving, restart\n";
+    std::cout << "[4/6] shard crash: SIGKILL each shard's LEADER in turn, keep serving, restart\n";
     for (int shard = 0; shard < kNumShards; ++shard) {
         if (!PhaseShardCrash(c, router, shard)) return false;
         std::cout << "      shard " << shard << ": " << kWriteKillRounds
@@ -488,7 +646,7 @@ bool PhaseShardCrashes(Cluster& c, ClientRouter& router) {
 }
 
 bool PhaseMetadataCrash(Cluster& c, ClientRouter& old_router) {
-    std::cout << "[4/5] metadata crash: SIGKILL the metadata LEADER, fresh router still works\n";
+    std::cout << "[5/6] metadata crash: SIGKILL the metadata LEADER, fresh router still works\n";
 
     const int meta_leader = FindLeader(c.meta_endpoints, std::chrono::seconds(10));
     CHECK(meta_leader >= 0);
@@ -507,7 +665,7 @@ bool PhaseMetadataCrash(Cluster& c, ClientRouter& old_router) {
 
     const auto refreshed = fresh.Refresh();
     CHECK(refreshed.status == ClientRouter::RefreshStatus::kOk);
-    CHECK(fresh.map_version() == kMapVersion);
+    CHECK(fresh.map_version() == c.map.version);  // advanced by the live-refresh phase
 
     const auto got = fresh.Get(KeyName(0));
     CHECK(got.status == RaftGroupClient::Status::kOk && got.value == ValueFor(0));
@@ -520,7 +678,7 @@ bool PhaseMetadataCrash(Cluster& c, ClientRouter& old_router) {
 }
 
 void PhaseShutdown(Cluster& c) {
-    std::cout << "[5/5] shutdown: SIGTERM every remaining process, expect exit code 0\n";
+    std::cout << "[6/6] shutdown: SIGTERM every remaining process, expect exit code 0\n";
     for (auto& p : c.meta) {
         if (!p->Running()) continue;  // the metadata leader was SIGKILLed in phase 4
         const int code = p->Terminate(5000);
@@ -570,7 +728,8 @@ int main(int argc, char** argv) {
     bool ok = PhaseBoot(c);
     if (ok) {
         ClientRouter router(c.meta_endpoints);
-        ok = PhaseRouting(c, router) && PhaseShardCrashes(c, router) && PhaseMetadataCrash(c, router);
+        ok = PhaseRouting(c, router) && PhaseLiveMapRefresh(c, router) && PhaseShardCrashes(c, router) &&
+             PhaseMetadataCrash(c, router);
     }
     PhaseShutdown(c);  // always: also the cleanup path when a phase bailed out
 

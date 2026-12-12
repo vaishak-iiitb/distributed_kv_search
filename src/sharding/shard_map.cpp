@@ -76,6 +76,27 @@ const ShardInfo* ShardMap::Find(ShardId id) const {
   return nullptr;
 }
 
+bool SameKeyOwnership(const ShardMap& a, const ShardMap& b) {
+  if (a.vnodes != b.vnodes) return false;
+  std::set<ShardId> ids_a, ids_b;
+  for (const auto& s : a.shards) ids_a.insert(s.id);
+  for (const auto& s : b.shards) ids_b.insert(s.id);
+  return ids_a == ids_b;
+}
+
+bool SameShardMembers(const ShardMap& a, const ShardMap& b, ShardId id) {
+  const ShardInfo* sa = a.Find(id);
+  const ShardInfo* sb = b.Find(id);
+  if (sa == nullptr || sb == nullptr || sa->nodes.size() != sb->nodes.size()) return false;
+  for (size_t i = 0; i < sa->nodes.size(); ++i) {
+    if (sa->nodes[i].raft_addr != sb->nodes[i].raft_addr ||
+        sa->nodes[i].client_addr != sb->nodes[i].client_addr) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::shared_ptr<const HashRing> ShardMap::BuildRing() const {
   auto ring = std::make_shared<HashRing>(vnodes);
   for (const auto& s : shards) ring->AddShard(s.id);

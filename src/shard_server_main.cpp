@@ -2,7 +2,12 @@
 //
 //   kv_shard_server --shard <id> --node <index>
 //                   --metadata host:port,host:port,... --data-dir <dir>
-//                   [--bootstrap-timeout-ms <n>]
+//                   [--bootstrap-timeout-ms <n>] [--map-refresh-ms <n>]
+//
+// --map-refresh-ms: how often to re-fetch the shard map after startup
+// (default 1000; 0 disables). A newer map is installed only if it changes
+// neither this shard's membership nor key ownership; otherwise it is refused
+// and the refusal is printed as an ERROR line (see EvaluateMapUpdate).
 //
 // --metadata lists the CLIENT-facing addresses of the metadata group's nodes.
 // Everything else (this node's ports, its peers) comes from the shard map.
@@ -35,7 +40,7 @@ void HandleSignal(int) {
 void PrintUsage() {
     std::cerr << "usage: kv_shard_server --shard <id> --node <index> "
                  "--metadata host:port[,host:port...] --data-dir <dir> "
-                 "[--bootstrap-timeout-ms <n>]\n";
+                 "[--bootstrap-timeout-ms <n>] [--map-refresh-ms <n>]\n";
 }
 
 bool ParseUnsigned(const std::string& text, std::uint64_t* out) {
@@ -105,6 +110,12 @@ int main(int argc, char** argv) {
                 return 2;
             }
             config.bootstrap_timeout = std::chrono::milliseconds(number);
+        } else if (flag == "--map-refresh-ms") {
+            if (!ParseUnsigned(value, &number)) {
+                std::cerr << "bad --map-refresh-ms\n";
+                return 2;
+            }
+            config.map_refresh_interval = std::chrono::milliseconds(number);
         } else {
             std::cerr << "unknown flag " << flag << "\n";
             PrintUsage();

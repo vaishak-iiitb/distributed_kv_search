@@ -2,16 +2,21 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "raft/client_server.h"
 #include "raft/raft_node.h"
 #include "sharding/hash_ring.h"
 #include "sharding/raft_group_client.h"
+#include "sharding/shard_map.h"
 
 namespace sharding {
 
@@ -39,9 +44,28 @@ struct ShardNodeConfig {
     // stall the retry loop (or a cancel request) for long.
     RaftGroupClientOptions metadata_options = MakeBootstrapOptions();
 
+    // Live map refresh (Step 4). After Start() succeeds, a background thread
+    // fetches the shard map every map_refresh_interval and installs a newer
+    // version if EvaluateMapUpdate() accepts it. 0 disables refreshing.
+    std::chrono::milliseconds map_refresh_interval{1000};
+    RaftGroupClientOptions refresh_options = MakeRefreshOptions();
+
+    // Where refresh decisions are reported. Refusals are reported at error
+    // level ("ERROR ..."), once per refused version. Empty = stderr.
+    std::function<void(const std::string& line)> log;
+
     raft::Duration election_timeout_min = raft::Duration(150);
     raft::Duration election_timeout_max = raft::Duration(300);
     raft::Duration heartbeat_interval = raft::Duration(50);
+
+    // Short budget: Stop() waits for an in-flight refresh fetch to finish.
+    static RaftGroupClientOptions MakeRefreshOptions() {
+        RaftGroupClientOptions o;
+        o.attempt_timeout_ms = 500;
+        o.overall_timeout_ms = 1500;
+        o.retry_backoff_ms = 50;
+        return o;
+    }
 
     static RaftGroupClientOptions MakeBootstrapOptions() {
         RaftGroupClientOptions o;
@@ -67,6 +91,36 @@ enum class StartStatus {
 
 const char* ToString(StartStatus status);
 
+// Live map refresh: may a running shard node switch from `current` to
+// `candidate`? Pure, so every rule is unit-tested (test_map_update).
+//
+// There is no data migration and no Raft membership change in this project,
+// so the only safe updates are ones that change NEITHER this shard's own
+// membership NOR which shard owns which key:
+//   kIgnoreNotNewer         candidate.version <= current.version (never go back)
+//   kRefuseBadMap           candidate fails Validate()
+//   kRefuseMembershipChange our shard is missing, or its node list differs in
+//                           size or in any address at any position. Position
+//                           is the Raft NodeId ("node order is identity").
+//   kRefuseOwnershipChange  vnodes or the SET of shard ids differs. The ring
+//                           is built from exactly these two inputs, so if
+//                           they match, every key keeps its owner.
+//   kAccept                 anything else (e.g. a version bump, or another
+//                           shard's addresses changed).
+enum class MapUpdateDecision {
+    kIgnoreNotNewer,
+    kAccept,
+    kRefuseBadMap,
+    kRefuseMembershipChange,
+    kRefuseOwnershipChange,
+};
+struct MapUpdateVerdict {
+    MapUpdateDecision decision = MapUpdateDecision::kIgnoreNotNewer;
+    std::string reason;  // human-readable; empty for kAccept / kIgnoreNotNewer
+};
+MapUpdateVerdict EvaluateMapUpdate(const ShardMap& current, const ShardMap& candidate,
+                                   ShardId self);
+
 // One member of one data shard: fetches the shard map, derives its own Raft
 // and client addresses and its peers from it, starts a RaftNode + ClientServer,
 // and installs a key guard that rejects keys the shard does not own.
@@ -91,14 +145,39 @@ public:
     // Human-readable reason for the last failure or retry (empty if none).
     const std::string& detail() const { return detail_; }
 
-    std::uint64_t map_version() const { return map_version_; }
+    // The map version this node enforces (and reports in WRONG_SHARD).
+    std::uint64_t map_version() const { return map_version_.load(); }
     raft::RaftNode* raft_node() { return raft_node_.get(); }
 
+    // Live map refresh counters, for tests and diagnostics.
+    std::uint64_t maps_accepted() const { return maps_accepted_.load(); }
+    std::uint64_t maps_refused() const { return maps_refused_.load(); }
+    std::string last_refusal();
+
 private:
+    // Builds the ownership ring of `map` and installs it as the key guard,
+    // reporting `map.version` in WRONG_SHARD. Atomic for in-flight requests:
+    // each request uses whichever guard it picked up (ClientServer::SetKeyGuard).
+    void InstallKeyGuard(const ShardMap& map);
+    void RefreshLoop();
+    void Log(const std::string& line);
+
     ShardNodeConfig config_;
     std::atomic<bool> cancelled_{false};
     std::string detail_;
-    std::uint64_t map_version_ = 0;
+    std::atomic<std::uint64_t> map_version_{0};
+
+    // Refresh state. current_map_ and last_refused_version_ are touched only
+    // by Start() (before the thread exists) and then by the refresh thread.
+    ShardMap current_map_;
+    std::uint64_t last_refused_version_ = 0;
+    std::atomic<std::uint64_t> maps_accepted_{0};
+    std::atomic<std::uint64_t> maps_refused_{0};
+    std::mutex refresh_mutex_;  // guards stopping_ and last_refusal_
+    std::condition_variable refresh_cv_;
+    bool stopping_ = false;
+    std::string last_refusal_;
+    std::thread refresh_thread_;
 
     // Declared raft_node_ first, client_server_ second: members are
     // destroyed in reverse, so the ClientServer (which holds a raw pointer
