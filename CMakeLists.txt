@@ -238,6 +238,12 @@ add_test(NAME stale_ack_commit_test COMMAND stale_ack_commit_test)
 add_executable(ack_match_index_test test/unit/raft/ack_match_index_test.cpp)
 target_link_libraries(ack_match_index_test PRIVATE raft)
 add_test(NAME ack_match_index_test COMMAND ack_match_index_test)
+add_executable(ack_resend_test test/unit/raft/ack_resend_test.cpp)
+target_link_libraries(ack_resend_test PRIVATE raft)
+add_test(NAME ack_resend_test COMMAND ack_resend_test)
+# Measurement program, not a test: docs/phase3/append-storm.md.
+add_executable(append_storm test/repro/append_storm.cpp)
+target_link_libraries(append_storm PRIVATE raft)
 # ---- Read barrier, deterministic (flag #2 barrier on its own) ----
 # Uses RaftNode::SetDropFilter to build the one state where only the barrier
 # prevents a stale read. See docs/phase3/read-consistency.md.

@@ -247,6 +247,7 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
 
     LogIndex& next = state.next_index[from];
     LogIndex& match = state.match_index[from];
+    bool advanced = false;  // did this ack move match forward?
 
     if (resp.success) {
         // Bug D fix. Trust what the follower says it matched, never what we
@@ -255,14 +256,21 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
         // arrive late, duplicated or reordered, and a stale one must not
         // undo progress.
         const LogIndex acked = std::min(resp.match_index, state.log.last_index());
-        if (acked > match) match = acked;
+        if (acked > match) {
+            match = acked;
+            advanced = true;
+        }
         // next only moves forward on success; a failure is what moves it back.
         if (next < match + 1) next = match + 1;
     } else if (next > 1) {
         next -= 1;
     }
 
-    if (next <= state.log.last_index()) {
+    // Bug H: only a failure or an ack that advanced match sends again. A
+    // stale or duplicate ack used to resend too, and under continuous writes
+    // that kept a growing number of duplicate messages circulating
+    // (docs/phase3/append-storm.md). Lost acks are covered by heartbeats.
+    if (next <= state.log.last_index() && (!resp.success || advanced)) {
         const auto entry = state.log.at(next);
         AppendEntriesRequest retry;
         retry.term = state.current_term;
