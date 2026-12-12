@@ -226,3 +226,9 @@ add_test(NAME stale_ack_commit_test COMMAND stale_ack_commit_test)
 add_executable(ack_match_index_test test/unit/raft/ack_match_index_test.cpp)
 target_link_libraries(ack_match_index_test PRIVATE raft)
 add_test(NAME ack_match_index_test COMMAND ack_match_index_test)
+# ---- Read barrier, deterministic (flag #2 barrier on its own) ----
+# Uses RaftNode::SetDropFilter to build the one state where only the barrier
+# prevents a stale read. See docs/phase3/read-consistency.md.
+add_executable(read_barrier_test test/integration/read_barrier_test.cpp)
+target_link_libraries(read_barrier_test PRIVATE raft sharding)
+add_test(NAME read_barrier_test COMMAND read_barrier_test)

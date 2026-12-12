@@ -206,9 +206,14 @@ std::string ClientServer::HandleLine(const std::string& line) {
 
         // Flag #2 fix: the leader serves reads only after its election no-op
         // has committed and applied (so a new leader cannot answer from state
-        // that is behind entries it already acknowledged). A node that is not
-        // the leader keeps the previous behaviour (local read); RaftGroupClient
-        // only ever asks the node that answered LEADER.
+        // that is behind entries it already acknowledged).
+        //
+        // Bug E fix: a node that is not the leader REDIRECTS; it never
+        // answers from its own state machine. Before, it fell through to a
+        // local read, which is stale whenever the node is behind. That
+        // happened even to a client that had just seen this node answer
+        // LEADER, if the node stepped down in between, or while the read was
+        // waiting for the barrier (reproduced by read_barrier_test).
         const RaftNode::ReadResult read = node_->GetFromLeader(key, propose_timeout_);
         switch (read.status) {
             case RaftNode::ReadStatus::kFound:
@@ -216,15 +221,11 @@ std::string ClientServer::HandleLine(const std::string& line) {
             case RaftNode::ReadStatus::kNotFound:
                 return "NOT_FOUND\n";
             case RaftNode::ReadStatus::kNotReady:
-                return "TIMEOUT\n";  // leader, but its barrier did not clear in time
+                return "TIMEOUT\n";  // leader, but the read could not be made safe in time
             case RaftNode::ReadStatus::kNotLeader:
-                break;  // fall through to the local read below
+                break;
         }
-        std::string value;
-        if (node_->Get(key, &value)) {
-            return "VALUE " + value + "\n";
-        }
-        return "NOT_FOUND\n";
+        return NotLeaderResponse();
     }
 
     if (verb == "PUT") {

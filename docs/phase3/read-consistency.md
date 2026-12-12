@@ -6,8 +6,9 @@
 | --- | --- |
 | A. A NEW leader served reads before applying entries it had already acknowledged | **Found by `multi_shard_test`, reproduced, fixed** (leader no-op + read barrier) |
 | B. A DEPOSED leader that has not noticed it was replaced can still answer reads from stale state | **Open.** Needs a ReadIndex-style leadership check |
-| C. Followers answer a raw `GET` from local state | Unchanged, by design for now (`RaftGroupClient` never reads from a follower) |
+| C. Followers answer a raw `GET` from local state | **Closed by the fix for E**: a non-leader now answers `NOT_LEADER [host:port]` |
 | D. `match_index` inflation can let the leader commit an entry no follower has | **Fixed** (the acknowledgement now carries `match_index`). Proven at the state-machine level; never seen in a live cluster. See section D |
+| E. A leader that steps down while a `GET` waits answered the `GET` from its local state | **Found while mutation-testing the barrier, reproduced deterministically, fixed.** See section E |
 
 ## A. The bug that was found
 
@@ -60,8 +61,8 @@ wait about one or two heartbeats for the no-op to commit.
   follower matched, not WHICH heartbeat round it is answering, so it does not
   provide this correlation. ReadIndex needs one more field (for example a
   round id echoed from the request).
-* **C, follower reads.** A raw `GET` to a follower returns its local state.
-  Left as is so existing tests and tools keep working.
+* **C, follower reads.** A raw `GET` to a follower used to return its local
+  state. Closed together with E (below): it turned out not to be harmless.
 
 ## D. `match_index` inflation (fixed)
 
@@ -158,9 +159,72 @@ What this does NOT show: that the race is gone in a live cluster (it was never
 observed live, so there is no live failure to compare against), or anything
 about recovery after a crash.
 
-## How this was verified
+## E. A read that outlives its leader's leadership (fixed)
 
-Done in a sandbox with the REAL `state_machine.cpp`, `persistent_node.cpp`,
+### The bug
+
+`ClientServer` answered `GET` like this: ask `RaftNode::GetFromLeader`; if
+the answer was "not leader", fall back to a plain local read. The fallback
+was meant for raw `GET`s sent to a follower (C), on the theory that
+`RaftGroupClient` only ever asks the leader. But "the node that answered
+`LEADER`" and "the leader when the `GET` is served" are not the same thing:
+
+1. A `GET` reaches the leader and waits for the read barrier, because the
+   leader's no-op has not committed yet.
+2. While it waits, the leader steps down: it sees a higher term.
+3. `GetFromLeader` returns "not leader", and `ClientServer` answers from the
+   local state machine, which does not yet contain entries that were already
+   acknowledged to clients.
+
+The same happens if the node steps down between a client's `LEADER` probe
+and its `GET`. The client receives a definite, stale answer (`NOT_FOUND` or
+an old value) and has no reason to retry.
+
+### How it was found
+
+While mutation-testing the barrier, `read_barrier_test` was built to create
+the state in which only the barrier prevents a stale read (see that test's
+header). With the barrier ON, it still got `NOT_FOUND` for an acknowledged
+write. The direct `GetFromLeader` call correctly said "not ready", but the
+GET over the wire was answered from local state after the node lost its
+leadership mid-wait. The node lost it because follower B, whose log lacked
+the entry, kept failing the log check, and this code resets a follower's
+election timer only on a SUCCESSFUL AppendEntries (see the note below), so B
+started an election.
+
+### The fix
+
+`ClientServer` never answers `GET` from local state. If `GetFromLeader` says
+"not leader", the reply is `NOT_LEADER [host:port]`, the same redirect a
+write gets. `RaftGroupClient` already follows it. Every read a client sees
+is therefore served by a node that was leader, with the barrier passed,
+when it answered.
+
+### Tests
+
+`test/integration/read_barrier_test.cpp`, two trials, deterministic:
+step 5a checks the barrier through `GetFromLeader` directly (`kNotReady`),
+and step 5b checks the wire (`TIMEOUT` or `NOT_LEADER`, never `NOT_FOUND`).
+On the code before the fix it failed 3 / 3 runs (step 5b); after the fix see
+[../run-records.md](../run-records.md) (`BUG=E-...` rows).
+
+### A note on follower election timers (not changed)
+
+Raft's Figure 2 says a follower restarts its election timer on any
+AppendEntries from the current leader. This code restarts it only when the
+AppendEntries SUCCEEDS (`RaftNode::ResetElectionTimerIfWarranted`). A
+follower whose log is behind fails the log check until the leader has
+backed `next_index` up, so if that takes longer than an election timeout
+(for example because the follower's replies are being lost), the follower
+starts an election and disrupts a working leader. It is a liveness issue,
+not a safety one, and it is left as is (rule: no unrelated Raft changes).
+Recorded in [../STATUS.md](../STATUS.md).
+
+## How A was verified
+
+On the Mac, the mutation records in [../mutations.md](../mutations.md) show
+`read_after_failover_test` failing 20 / 20 with the flag #2 fix removed.
+Originally done in a sandbox with the REAL `state_machine.cpp`, `persistent_node.cpp`,
 `raft_node.cpp` and `client_server.cpp` and the real `RaftGroupClient`, but
 stand-in `RaftTransport` (in-process queues), persistence, `KVEngine`,
 `ThreadPool`, `rpc` and `command.cpp`:
@@ -168,7 +232,7 @@ stand-in `RaftTransport` (in-process queues), persistence, `KVEngine`,
 * Baseline (your unmodified code): acknowledged write, leader killed at once,
   `Get` returned `NOT_FOUND` in 6 of 6 trials.
 * After the fix: 12 of 12 trials returned the value. Also: 30 Put/Get/Delete
-  round trips, follower raw `GET` unchanged, a quorum-less leader's `PUT`times out.
+  round trips, follower raw `GET` unchanged (since changed by E), a quorum-less leader's `PUT`times out.
 * `read_after_failover_test` (in the repo): fails 3 of 3 on the original code,
   passes on the fixed code.
 * ThreadSanitizer: no reports in the new code. One pre-existing race in
