@@ -81,6 +81,13 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   standalone Phase 1 server has no such cover. Not changed here: adding
   fsync is a durability and throughput decision for the benchmarks step.
 
+- A 1-node Raft group never elects itself: `handle()` checks for an
+  election win only when a `RequestVoteResponse` arrives
+  (`state_machine.cpp`), and a lone candidate receives none. Every
+  deployment here has 3 or 5 nodes, so this is a liveness gap for a
+  configuration nobody uses. Not changed (`state_machine.cpp` stays
+  minimal). Found while writing `clock_skew_test`.
+
 ## What this means for the work order (written at Step 0)
 
 - **Step 1 (Bug D)** is done in code. What is left is evidence on this machine: show the proof tests failing with the fix reverted (a mutation run), then passing. The 20 / 20 flake loop is already recorded.

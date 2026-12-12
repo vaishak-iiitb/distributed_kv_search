@@ -77,3 +77,4 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 12:31 | b40cd8f | uncommitted changes | `env MUTATION=putv-unconditional ./metadata_group_test` | 5 | 0 | 5 | 1x5 | 15 | Darwin arm64 |
 | 2026-12-12 12:32 | b40cd8f | uncommitted changes | `env MUTATION=publish-no-readback ./metadata_group_test` | 5 | 0 | 5 | 1x5 | 19 | Darwin arm64 |
 | 2026-12-12 12:32 | b40cd8f | uncommitted changes | `env MUTATION=publish-no-readback ./test_metadata_client` | 1 | 1 | 0 | 0x1 | 2 | Darwin arm64 |
+| 2026-12-12 13:03 | 1badb43 | uncommitted changes | `env MUTATION=readindex-off ./linearizability_cluster_test` | 5 | 0 | 5 | 1x5 | 18 | Darwin arm64 |

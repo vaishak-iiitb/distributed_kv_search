@@ -18,18 +18,26 @@ RaftNode::RaftNode(RaftNodeConfig config)
 
 RaftNode::~RaftNode() { Stop(); }
 
+TimePoint RaftNode::LocalNow() const {
+    const TimePoint real = Clock::now();
+    if (config_.clock_rate == 1.0) return real;
+    const auto elapsed = std::chrono::duration<double, Clock::period>(real - clock_origin_);
+    return clock_origin_ + std::chrono::duration_cast<Clock::duration>(elapsed * config_.clock_rate);
+}
+
 bool RaftNode::Start() {
     if (!validate_timing_config(config_.heartbeat_interval, config_.election_timeout_min,
                                 config_.election_timeout_max)) {
         return false;
     }
+    if (!(config_.clock_rate > 0)) return false;
     if (!transport_.Start()) return false;
 
     {
         std::lock_guard<std::mutex> lock(node_mutex_);
-        election_timer_.reset(Clock::now());
+        election_timer_.reset(LocalNow());
     }
-    last_heartbeat_sent_ = Clock::now();
+    last_heartbeat_sent_ = LocalNow();
 
     running_ = true;
     driving_thread_ = std::thread(&RaftNode::DrivingLoop, this);
@@ -98,13 +106,13 @@ void RaftNode::ResetElectionTimerIfWarranted(const HandleResult& result) {
     for (const auto& out : result.messages) {
         if (const auto* vr = std::get_if<RequestVoteResponse>(&out.message)) {
             if (vr->vote_granted) {
-                election_timer_.reset(Clock::now());
+                election_timer_.reset(LocalNow());
                 return;
             }
         }
         if (const auto* ar = std::get_if<AppendEntriesResponse>(&out.message)) {
             if (ar->success) {
-                election_timer_.reset(Clock::now());
+                election_timer_.reset(LocalNow());
                 return;
             }
         }
@@ -227,7 +235,7 @@ std::vector<std::pair<NodeId, AppendEntriesRequest>> RaftNode::StartReadRoundLoc
         (void)addr;
         out.emplace_back(peer_id, BuildHeartbeatFor(peer_id));
     }
-    last_heartbeat_sent_ = Clock::now();  // this broadcast is a heartbeat too
+    last_heartbeat_sent_ = LocalNow();  // this broadcast is a heartbeat too
     return out;
 }
 
@@ -242,7 +250,7 @@ void RaftNode::DrivingLoop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if (!running_) break;
 
-        const TimePoint now = Clock::now();
+        const TimePoint now = LocalNow();
 
         std::vector<std::pair<NodeId, AppendEntriesRequest>> heartbeats;
         bool maybe_election_timeout = false;

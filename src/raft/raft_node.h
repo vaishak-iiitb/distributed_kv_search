@@ -32,6 +32,14 @@ struct RaftNodeConfig {
     Duration election_timeout_max = Duration(300);
     Duration heartbeat_interval = Duration(50);
     std::uint64_t election_timer_seed = 0;
+
+    // TEST ONLY (Step 7, clock skew). The rate at which this node's timers
+    // (election timeout, heartbeat interval) see time pass: 2.0 = this
+    // node's clock runs twice as fast as real time, 0.5 = half as fast.
+    // Raft's safety never depends on clocks, only its liveness does; the
+    // chaos tests use this to check that. Must be > 0. Client-facing
+    // timeouts (commit and read waits) always use real time.
+    double clock_rate = 1.0;
 };
 
 class RaftNode {
@@ -183,6 +191,10 @@ private:
     std::atomic<bool> running_{false};
     std::thread driving_thread_;
     TimePoint last_heartbeat_sent_;
+
+    // Clock skew (test only): this node's view of "now" for its timers.
+    TimePoint LocalNow() const;
+    const TimePoint clock_origin_ = Clock::now();
 };
 
 }  // namespace raft

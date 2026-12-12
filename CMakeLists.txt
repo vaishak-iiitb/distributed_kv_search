@@ -271,3 +271,16 @@ target_link_libraries(linearizability_checker PRIVATE linearizability)
 add_executable(linearizability_cluster_test test/chaos/linearizability_cluster_test.cpp)
 target_link_libraries(linearizability_cluster_test PRIVATE linearizability sharding raft)
 add_test(NAME linearizability_cluster_test COMMAND linearizability_cluster_test)
+
+add_executable(clock_skew_test test/integration/clock_skew_test.cpp)
+target_link_libraries(clock_skew_test PRIVATE raft)
+add_test(NAME clock_skew_test COMMAND clock_skew_test)
+
+# Step 7: chaos tests. Not in ctest (they run for a chosen duration);
+# scripts/run_chaos.sh runs them with a seed and records the results.
+add_executable(network_partition test/chaos/network_partition.cpp)
+target_link_libraries(network_partition PRIVATE linearizability sharding raft)
+add_executable(node_kill test/chaos/node_kill.cpp)
+target_include_directories(node_kill PRIVATE test/integration)
+target_link_libraries(node_kill PRIVATE linearizability sharding raft)
+add_dependencies(node_kill kv_metadata_server)
