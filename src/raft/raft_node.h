@@ -3,9 +3,11 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -88,6 +90,20 @@ public:
 
     Role CurrentRole();
 
+    // Fault injection for tests. Production code never installs a filter.
+    // The filter is consulted for every Raft message this node sends
+    // (outgoing = true, peer = destination) or receives (outgoing = false,
+    // peer = sender) and the message is silently dropped if it returns true,
+    // exactly as if the network had lost it. Client traffic (ClientServer)
+    // is not affected. An empty std::function (the default) drops nothing.
+    using DropFilter = std::function<bool(NodeId peer, const Message& message, bool outgoing)>;
+    void SetDropFilter(DropFilter filter);
+
+    // Convenience on top of SetDropFilter: a network partition. Every
+    // message to or from a peer in `blocked` is dropped, both directions.
+    // An empty set restores normal operation.
+    void SetBlockedPeers(std::set<NodeId> blocked);
+
     struct LeaderHint {
         std::optional<NodeId> leader_id;
         std::optional<PeerAddress> address;
@@ -96,6 +112,9 @@ public:
 
 private:
     void OnMessage(NodeId from, const Message& message);
+    // The only path to transport_.Send: applies the drop filter.
+    void SendTo(NodeId to, const Message& message);
+    bool ShouldDrop(NodeId peer, const Message& message, bool outgoing);
     void DrivingLoop();
     void DispatchAndSend(const HandleResult& result);
     void ResetElectionTimerIfWarranted(const HandleResult& result);
@@ -132,6 +151,10 @@ private:
     // (persisted == true) — see design notes §3.2 for why unconditional
     // notification is the right call here.
     std::condition_variable state_changed_cv_;
+
+    // Own mutex, not node_mutex_: SendTo runs outside node_mutex_.
+    std::mutex drop_filter_mutex_;
+    DropFilter drop_filter_;
 
     RaftTransport transport_;
 

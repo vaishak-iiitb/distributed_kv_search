@@ -47,15 +47,40 @@ void RaftNode::Stop() {
     state_changed_cv_.notify_all();
 }
 
+void RaftNode::SetDropFilter(DropFilter filter) {
+    std::lock_guard<std::mutex> lock(drop_filter_mutex_);
+    drop_filter_ = std::move(filter);
+}
+
+void RaftNode::SetBlockedPeers(std::set<NodeId> blocked) {
+    if (blocked.empty()) {
+        SetDropFilter(nullptr);
+        return;
+    }
+    SetDropFilter([blocked = std::move(blocked)](NodeId peer, const Message&, bool) {
+        return blocked.count(peer) > 0;
+    });
+}
+
+bool RaftNode::ShouldDrop(NodeId peer, const Message& message, bool outgoing) {
+    std::lock_guard<std::mutex> lock(drop_filter_mutex_);
+    return drop_filter_ && drop_filter_(peer, message, outgoing);
+}
+
+void RaftNode::SendTo(NodeId to, const Message& message) {
+    if (ShouldDrop(to, message, /*outgoing=*/true)) return;  // fault injection
+    transport_.Send(to, message);
+}
+
 void RaftNode::DispatchAndSend(const HandleResult& result) {
     for (const auto& out : result.messages) {
         if (out.to == kBroadcast) {
             for (const auto& [peer_id, addr] : config_.peers) {
                 (void)addr;
-                transport_.Send(peer_id, out.message);
+                SendTo(peer_id, out.message);
             }
         } else {
-            transport_.Send(out.to, out.message);
+            SendTo(out.to, out.message);
         }
     }
 }
@@ -124,6 +149,8 @@ AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
 }
 
 void RaftNode::OnMessage(NodeId from, const Message& message) {
+    if (ShouldDrop(from, message, /*outgoing=*/false)) return;  // fault injection
+
     const Event event = std::visit(
         [](const auto& msg) -> Event {
             using T = std::decay_t<decltype(msg)>;
@@ -197,7 +224,7 @@ void RaftNode::DrivingLoop() {
         }
 
         for (const auto& [peer_id, req] : heartbeats) {
-            transport_.Send(peer_id, req);
+            SendTo(peer_id, req);
         }
 
         if (maybe_election_timeout) {
