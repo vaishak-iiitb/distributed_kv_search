@@ -7,7 +7,7 @@
 | A. A NEW leader served reads before applying entries it had already acknowledged | **Found by `multi_shard_test`, reproduced, fixed** (leader no-op + read barrier) |
 | B. A DEPOSED leader that has not noticed it was replaced can still answer reads from stale state | **Open.** Needs a ReadIndex-style leadership check |
 | C. Followers answer a raw `GET` from local state | Unchanged, by design for now (`RaftGroupClient` never reads from a follower) |
-| D. `match_index` inflation can let the leader commit an entry no follower has | **Open, proven at the state-machine level**, not yet seen in a live cluster |
+| D. `match_index` inflation can let the leader commit an entry no follower has | **Fixed** (the acknowledgement now carries `match_index`). Proven at the state-machine level; never seen in a live cluster. See section D |
 
 ## A. The bug that was found
 
@@ -55,36 +55,103 @@ wait about one or two heartbeats for the no-op to commit.
   the leader to confirm it still has a majority before answering (ReadIndex:
   record the commit index, get a heartbeat round acknowledged by a majority
   sent AFTER the read arrived, wait until applied >= that index). Reads then
-  need a correlation between a heartbeat and its acknowledgement, which the
-  current `AppendEntriesResponse` does not carry.
+  need a correlation between a heartbeat and its acknowledgement. The fix for
+  D added `match_index` to `AppendEntriesResponse`, but that says how far a
+  follower matched, not WHICH heartbeat round it is answering, so it does not
+  provide this correlation. ReadIndex needs one more field (for example a
+  round id echoed from the request).
 * **C, follower reads.** A raw `GET` to a follower returns its local state.
   Left as is so existing tests and tools keep working.
 
-## D. `match_index` inflation (open)
+## D. `match_index` inflation (fixed)
 
-`on_append_entries_response` handles a successful reply with
+### The bug
+
+`on_append_entries_response` used to handle a successful reply with
 `match = next; next += 1;`, assuming every request carried exactly the entry
 at `next`. An empty heartbeat (`next == last_index + 1`) also gets a success
-reply, so `match_index[peer]` becomes `last_index + 1`: one past the
-leader's log. Normally harmless because `maybe_advance_leader_commit` only
-commits indexes whose entry has the current term, and an index beyond the log
-has none. But once the leader appends an entry at exactly that index, a
-heartbeat ack that was already in flight (sent before the entry existed)
-makes the inflated match count as a replica, and the leader commits an entry
-that is on the leader alone.
+reply, so `match_index[peer]` became `last_index + 1`: one past the leader's
+log. Normally harmless, because `maybe_advance_leader_commit` only commits
+indexes whose entry has the current term, and an index beyond the log has
+none. But once the leader appended an entry at exactly that index, a heartbeat
+ack that was already in flight (sent before the entry existed) made the
+inflated match count as a replica, and the leader committed an entry that was
+on the leader alone. If it then died, an acknowledged write was lost.
 
-Reproduced deterministically against the real `state_machine.cpp` by
-`test/unit/raft/stale_ack_commit_test.cpp` (known-failing; built but not
-registered with ctest). The window in a live cluster is narrow (an ack in
-flight while a write arrives, so roughly RTT / heartbeat interval of writes);
-it has not been observed live. Consequence if it triggers and the leader then
-dies: an acknowledged write is lost.
+The window in a live cluster is narrow (an ack in flight while a write
+arrives, roughly RTT / heartbeat interval of writes). It was never observed
+live; it was reproduced deterministically against the real `state_machine.cpp`.
 
-Likely fix: make the acknowledgement say how far the follower matched (add
-`match_index` to `AppendEntriesResponse`, set to `prev_log_index +
-entries.size()` on success) and have the leader use that value, or have the
-leader remember what each request carried. Both touch the wire format in
-`rpc.h/.cpp`.
+### The fix
+
+* **Wire format.** `AppendEntriesResponse` gains `u64 match_index` after
+  `success`. The frame grows from 14 to 22 bytes. All nodes run the same
+  binary in this project, so there is no mixed-version support; an old-layout
+  response frame is rejected as corrupt, not misread (`rpc_test` checks this).
+* **Follower.** On success it reports `prev_log_index + entries.size()`: the
+  prefix this request VERIFIED. It is not the follower's own last index (the
+  follower may hold extra, unverified entries) and an empty heartbeat reports
+  `prev_log_index`, never one more. Failure replies carry 0.
+* **Leader.** On success, `match = max(match, min(resp.match_index, last_index))`and `next = max(next, match + 1)`. The clamp is defensive (an honest
+  follower cannot match past the leader's log). `max` means a late, duplicated
+  or reordered ack can never move `match` backwards. A failure still
+  decrements `next`, as before.
+* **Unchanged on purpose.** The first reply from each peer still only
+  initialises `next_index` / `match_index` and is otherwise discarded. This is
+  conservative, not unsafe.
+* `raft_transport.cpp`, `fake_cluster.*` and `raft_node.*` needed no change.
+
+### Tests
+
+* `test/unit/raft/stale_ack_commit_test.cpp` (rewritten, now registered with
+  `add_test`). The acks are built the way a real follower builds them. The old
+  version built `{term, success}`, which leaves `match_index` at 0 and so
+  passed against the fix without modelling the bug at all. It also checks
+  liveness: a genuine ack of the new entry must still commit it.
+* `test/unit/raft/ack_match_index_test.cpp` (new): follower reports (including
+  a follower holding a longer, unverified log), leader clamp / monotonic /
+  `next` rules, and a seeded random-schedule property test over `FakeCluster`(3 and 5 nodes, 40 seeds each, writes and empty heartbeats interleaved,
+  random delivery order). After every step: `match_index` never exceeds the
+  leader's log, describes a prefix the follower really holds, and
+  `commit_index` is held by a real majority of logs.
+* `test/unit/raft/rpc_test.cpp`: round trips with the new field (including
+  maximum values), exact frame layout, rejection of the old layout, every
+  prefix of a response frame needs more bytes.
+* `test/unit/raft/commit_test.cpp`: three hand-built acks now say what a
+  follower would say (`match_index` 2, 3, 2).
+
+### How this was verified, and what it does not show
+
+Done on Linux (g++ 13) in a sandbox, not on the M1 Mac:
+
+* Bug reproduced on the unmodified code: `stale_ack_commit_test` failed
+  exactly 2 checks (`match_index[1] <= last_index`, and
+  `commit_index < proposed.index`).
+* 10 hand-made mutants, each of which must make some test fail: revert to
+  `match = next`, drop the clamp, let `match` move backwards, let `next` move
+  backwards, drop the field from `operator==`, from encode, from decode,
+  follower reports its own last index, follower reports one too many, failure
+  replies carry a nonzero value. 10 of 10 were killed. The pre-fix logic is
+  killed both by `stale_ack_commit_test` and, independently, by the random
+  property test (it fails on the first seeds).
+* All Raft unit tests under AddressSanitizer + UBSan: no reports.
+* Full `ctest` on the fixed build: 33 of 34 passed. The one failure,
+  `read_after_failover_test`, failed at node startup (`Start()` returned
+  false) before any replication ran; it also fails the same way on the
+  unmodified code in the same sandbox, and passed 5 of 5 on the fixed build
+  when run alone. The startup failure is unexplained and is treated as a
+  sandbox artifact, not as evidence about the fix.
+* ThreadSanitizer on the multi-threaded tests reported only two pre-existing
+  races, both `listen_fd_` written in `Stop()` and read in `AcceptLoop()`:
+  one in `ClientServer`, one in `RaftTransport`. Nothing in
+  `state_machine.cpp`, `rpc.cpp` or `RaftNode`. They are not fixed here.
+
+What this does NOT show: that the race is gone in a live cluster (it was never
+observed live), anything about timing on your Mac, or recovery after a crash.
+The Mac result for `multi_shard_test` is produced by `tools/flake_loop.sh 20
+record`, which appends a row computed from real exit codes to
+`docs/phase3/flake-loop-log.md`. Until that row exists, this document makes no
+claim about the Mac.
 
 ## How this was verified
 
