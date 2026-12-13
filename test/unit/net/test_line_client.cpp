@@ -13,6 +13,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -126,6 +127,10 @@ void test_reply_without_newline_then_close_is_a_failure() {
 // restarted or idle-closing server would).
 void EchoServer(int listen_fd, int connections, int per_connection, std::atomic<int>* accepted) {
     for (int c = 0; c < connections; ++c) {
+        // Give up after 3 s without a connection, so a client that dials
+        // fewer times than expected fails the test instead of hanging it.
+        pollfd p{listen_fd, POLLIN, 0};
+        if (::poll(&p, 1, 3000) <= 0) return;
         const int fd = ::accept(listen_fd, nullptr, nullptr);
         if (fd < 0) return;
         ++*accepted;
