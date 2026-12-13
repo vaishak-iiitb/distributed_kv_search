@@ -1,0 +1,11 @@
+--- a/src/raft/persistence.cpp	2026-12-13 15:24:15
++++ b/src/raft/persistence.cpp	2026-12-13 15:24:15
+@@ -220,6 +220,8 @@
+ }
+ 
+ bool PersistedLogStore::SyncAppended() {
++    static std::mutex one_syncer;  // MUTATION: the first M3b version, a plain (non-FIFO) mutex
++    std::lock_guard<std::mutex> serialised(one_syncer);
+     std::unique_lock<std::mutex> lock(file_mutex_);
+     const std::uint64_t target = written_.load();
+     const std::uint64_t generation = generation_;
