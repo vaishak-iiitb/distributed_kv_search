@@ -401,19 +401,21 @@ M4 file existed, so every run measured 0df000c.
 
 Medians of 5 runs, Phase 4 → now:
 
-- **Every replicated cell is faster**: 1.46× to 3.28×.
+- **Every networked replicated cell (raft3, raft5, sharded: 21 cells) is
+  faster**: 1.46× to 3.28×. `inproc-readindex` (three nodes in one
+  process, no client network) is 0.88×, inside this run's noise (below).
   - Write-heavy cells gain the most: raft3 r0 2.07× and 2.82× (uniform,
     zipf); raft5 r0 2.74× and 3.21×; sharded r0 2.65× and 2.58×.
   - Reads gain too: raft3 r100 1.57×, sharded r100 2.13×. Persistent
     connections help them, and so does ReadIndex no longer waiting behind
     rejected AppendEntries.
-  - p99 fell in 17 of the 26 replicated cells. It rose in 7 read cells
-    (r100 and r50) by up to 0.7 ms; at r0 it fell in every cell, for
-    example raft5 r0 zipf from 9.5 ms to 3.3 ms.
+  - p99 fell in 15 of those 21 cells. It rose in 6 raft3/raft5 cells with
+    reads (r100 and r50, 8 threads), by 0.08 to 0.72 ms. At r0 it fell in
+    every cell, for example raft5 r0 zipf from 9.5 ms to 3.3 ms.
 - **This run was slower and noisier than Phase 4's, so the gains are not
   exact.** The cells that M3 does not touch got slower:
   - `engine`: 0.60× to 0.91× (no Raft, no network).
-  - `inproc-local`: 0.78×.
+  - `inproc-local`: 0.78×, and `inproc-readindex` 0.88×.
   - Their ranges are wide and reach Phase 4's numbers (engine r0 zipf:
     74,097–156,939 vs Phase 4's median 156,829).
   - The machine-drift table in benchmarks.md shows whole rounds at 0.83×
