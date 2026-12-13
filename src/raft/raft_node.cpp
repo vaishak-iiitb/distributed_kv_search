@@ -215,6 +215,7 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
         // ReadIndex: any reply in our CURRENT term (success or not) shows the
         // follower had not moved to a later term when it answered.
         if (const auto* ack = std::get_if<Received<AppendEntriesResponse>>(&event)) {
+            if (!ack->message.success) NodeCounters::Add(node_.counters().append_entries_rejected);
             const RaftState& st = node_.state();
             if (st.role == Role::kLeader && ack->message.term == st.current_term) {
                 read_rounds_.OnAck(from, ack->message.read_round);
