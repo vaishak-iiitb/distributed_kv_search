@@ -15,8 +15,11 @@ enum class SSTableGetResult {
 
 class SSTable {
  public:
+  // `sync` (Phase 5, M4): fsync the file and its directory before
+  // returning, so the caller may then delete what the table replaces.
   static bool WriteFromEntries(const std::string& path,
-                                const std::vector<MemtableEntry>& entries);
+                                const std::vector<MemtableEntry>& entries,
+                                bool sync = false);
 
   explicit SSTable(const std::string& path);
 

@@ -1,0 +1,25 @@
+label,commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,fsyncs_per_write,appends_per_write,entries_per_append,rejected_per_write
+raft3 r0 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,1,1,3210,0,321,24279,36183,42936,51741,58187,on,1.03,0.64,4.55,0.00
+raft3 r0 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,1,1,179124,0,17912,407,671,901,2826,195037,on,1.50,0.57,3.53,0.00
+raft3 r0 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,1,1,5209,0,520,57779,101613,127630,170497,205672,on,0.56,0.26,15.51,0.00
+raft3 r0 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,1,1,191496,0,19149,1503,2937,4060,10080,197544,on,1.07,0.17,11.81,0.00
+raft3 r50 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,1,1,3313,0,331,23194,37756,44973,53345,60047,on,1.84,2.10,2.59,0.00
+raft3 r50 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,1,1,151081,0,15108,484,903,1219,2522,21375,on,2.35,2.69,2.01,0.00
+raft3 r50 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,1,1,6010,0,601,50434,86407,107018,134794,169640,on,1.06,0.91,7.11,0.00
+raft3 r50 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,1,1,180435,0,18043,1626,3240,4387,8965,20208,on,1.52,1.01,7.87,0.00
+raft3 r0 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,2,2,3037,0,303,25834,37519,44908,56491,71802,on,1.04,0.66,4.54,0.00
+raft3 r0 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,2,2,174447,0,17444,414,675,918,3300,252793,on,1.49,0.56,3.59,0.00
+raft3 r0 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,2,2,4977,0,497,58355,111665,173007,255587,365286,on,0.58,0.27,15.61,0.00
+raft3 r0 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,2,2,197817,0,19781,1445,2806,3945,11850,198554,on,1.06,0.17,11.87,0.00
+raft3 r50 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,2,2,3464,0,346,22879,35921,43338,56660,67634,on,1.79,2.01,2.72,0.00
+raft3 r50 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,2,2,153759,0,15375,475,877,1182,2597,34305,on,2.35,2.69,2.00,0.00
+raft3 r50 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,2,2,5922,0,592,50625,90915,113927,145387,180504,on,1.04,0.89,7.43,0.00
+raft3 r50 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,2,2,182286,0,18228,1597,3196,4359,10986,46434,on,1.52,1.01,7.61,0.00
+raft3 r0 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,3,3,3097,0,309,24911,37940,44851,52301,55645,on,1.02,0.66,4.53,0.00
+raft3 r0 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,3,3,171164,0,17116,425,706,968,3287,193586,on,1.51,0.58,3.51,0.00
+raft3 r0 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,3,3,5292,0,529,56877,100705,128561,159067,182339,on,0.57,0.26,15.20,0.00
+raft3 r0 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,3,3,190814,0,19081,1509,2911,4036,9729,208402,on,1.08,0.18,11.58,0.00
+raft3 r50 t8 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,3,3,3388,0,338,23072,37253,45974,56342,58787,on,1.88,2.15,2.68,0.00
+raft3 r50 t8 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,8,10,2,10000,100,3,3,152226,0,15222,478,901,1243,2449,22433,on,2.35,2.70,2.01,0.00
+raft3 r50 t32 fullfsync,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,3,3,5657,0,565,53002,93663,117379,156607,179565,on,1.10,0.90,7.02,0.00
+raft3 r50 t32 plain,30ad96f+dirty,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,3,3,182943,0,18294,1601,3214,4290,8423,24874,on,1.52,1.02,7.40,0.00

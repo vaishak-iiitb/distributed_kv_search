@@ -25,8 +25,15 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
    are empty.
 2. No membership changes, data migration or resharding; shard-map changes
    are limited to ones that keep every key's owner and node list.
-3. Durability: plain `fsync` (not `F_FULLFSYNC` on macOS) for Raft state;
-   the storage engine's WAL is never fsync'd.
+3. ~~Durability: plain `fsync` (not `F_FULLFSYNC` on macOS) for Raft state;
+   the storage engine's WAL is never fsync'd.~~ **Fixed in Phase 5 (M4)**:
+   `F_FULLFSYNC` on macOS, directory syncs after create/rename, and a WAL
+   sync mode used by the standalone server. LazyFS power loss: Raft group
+   50 / 50 and kv_server 50 / 50 lose nothing; kv_server before M4 lost
+   every acknowledged write (3 / 3). Cost on this laptop: replicated writes
+   31-56x slower than with plain fsync (`KV_FSYNC_MODE=plain` restores the
+   old speed and risk). Benchmarks before M4 used plain fsync.
+   [phase5/durability.md](phase5/durability.md).
 4. ~~Replication: one entry per AppendEntries, no batching; concurrent
    proposals can be reordered and retried (a third of acks were rejections
    with 8 writers, [phase3/append-storm.md](phase3/append-storm.md)).~~
@@ -142,7 +149,10 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   survives a process crash, not a power loss. Under Raft this is covered:
   the Raft log is fsync'd and is applied again in full on restart. The
   standalone Phase 1 server has no such cover. Not changed here: adding
-  fsync is a durability and throughput decision for the benchmarks step.
+  fsync is a durability and throughput decision for the benchmarks step. **Fixed in Phase 5 (M4)**: the standalone
+  server's engine syncs every WAL write (`WalSync::kEveryWrite`); on LazyFS
+  it lost every acknowledged write in 3 / 3 power losses before, none in
+  50 / 50 after ([phase5/durability.md](phase5/durability.md)).
 
 - A 1-node Raft group never elects itself: `handle()` checks for an
   election win only when a `RequestVoteResponse` arrives

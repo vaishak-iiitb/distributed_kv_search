@@ -1,7 +1,12 @@
 #include "storage/wal.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstring>
+
+#include "storage/file_sync.h"
 
 namespace {
 
@@ -31,7 +36,8 @@ bool ReadRaw(std::fstream& in, T* value) {
 
 }  // namespace
 
-Wal::Wal(const std::string& path) : path_(path) {
+Wal::Wal(const std::string& path, WalSync sync) : path_(path), sync_(sync) {
+  const bool existed = ::access(path_.c_str(), F_OK) == 0;
   // Open for append + read, create if missing. Binary mode: no newline
   // translation, which would corrupt the raw byte payloads.
   file_.open(path_,
@@ -42,12 +48,20 @@ Wal::Wal(const std::string& path) : path_(path) {
     create.close();
     file_.open(path_, std::ios::in | std::ios::out | std::ios::binary);
   }
+  if (sync_ == WalSync::kEveryWrite) {
+    // fsync works on the file, not the descriptor: one on a separate
+    // read-only fd covers what the fstream wrote.
+    sync_fd_ = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC);
+    // A new WAL file must be in its directory before its records count.
+    if (!existed) filesync::SyncDir(filesync::ParentDir(path_));
+  }
 }
 
 Wal::~Wal() {
   if (file_.is_open()) {
     file_.close();
   }
+  if (sync_fd_ >= 0) ::close(sync_fd_);
 }
 
 uint32_t Wal::Checksum(const std::string& key, const std::string& value,
@@ -82,10 +96,12 @@ bool Wal::Append(const std::string& key, const std::string& value,
   if (!file_) {
     return false;
   }
+  if (sync_ == WalSync::kEveryWrite && !filesync::SyncFd(sync_fd_)) {
+    return false;  // not durable: the caller must not acknowledge it
+  }
 
-  // The record is now in the OS page cache: it survives a crash of this
-  // process, but not a power loss or kernel crash, because there is no
-  // fsync here (a known limit; see docs/STATUS.md).
+  // With WalSync::kNone the record is now in the OS page cache: it survives
+  // a crash of this process, but not a power loss or kernel crash.
   //
   // There used to be a std::fflush(nullptr) here, described as the
   // durability point. It was not: this WAL writes through an fstream, and
@@ -141,6 +157,10 @@ size_t Wal::Replay(const std::function<void(const WalRecord&)>& callback) {
 void Wal::Remove() {
   if (file_.is_open()) {
     file_.close();
+  }
+  if (sync_fd_ >= 0) {
+    ::close(sync_fd_);
+    sync_fd_ = -1;
   }
   std::remove(path_.c_str());
 }

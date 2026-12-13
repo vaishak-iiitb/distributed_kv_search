@@ -1,0 +1,11 @@
+--- a/src/raft/persistence.cpp	2026-12-14 01:05:03
++++ b/src/raft/persistence.cpp	2026-12-14 01:05:03
+@@ -303,7 +303,7 @@
+     valid_bytes_ = -1;  // the new file holds only whole records
+     written_ = log.last_index();
+     // M4: the renamed file is not durable until its directory entry is.
+-    if (!SyncParentDir(path_)) {
++    if (false && !SyncParentDir(path_)) {  // MUTATION: rename not made durable
+         // Never claim more than the new file holds.
+         durable_ = std::min<std::uint64_t>(durable_.load(), log.last_index());
+         return false;

@@ -24,9 +24,12 @@ class Compactor {
   //
   // Returns false (and leaves all inputs untouched) if the merge or
   // write fails for any reason.
+  // `sync` (Phase 5, M4): the output is fsync'd, with its directory,
+  // before any input is deleted.
   static bool CompactAll(const std::vector<std::string>& input_paths,
                           const std::string& output_path,
-                          bool delete_inputs_on_success = false);
+                          bool delete_inputs_on_success = false,
+                          bool sync = false);
 
   // Simple trigger check: true once `current_file_count` has crossed
   // `threshold`. Deliberately trivial — the interesting logic lives in

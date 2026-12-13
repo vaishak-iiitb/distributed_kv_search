@@ -20,3 +20,4 @@ durable_commit_test
 group_commit_test
 persistence_test
 client_server_idle_test
+test_durability

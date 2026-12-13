@@ -222,6 +222,13 @@ int main() {
     // is too fast for them to overlap reliably (docs/phase5/throughput.md).
     // Must be set before the first fsync: persistence.cpp reads it once.
     ::setenv("KV_TEST_FSYNC_DELAY_US", "2000", 1);
+    // Plain fsync, not F_FULLFSYNC (M4): with three nodes sharing one drive,
+    // each F_FULLFSYNC flushes the whole drive cache and the nodes queue
+    // behind each other, which paces commits by the drive, not by this
+    // code. The 3-node ratio then sat at 0.50-0.52 and failed 6 of 20 runs.
+    // The 2 ms delay above is the slow disk this test models, on every
+    // machine alike.
+    ::setenv("KV_FSYNC_MODE", "plain", 1);
     test_single_node_shares_fsyncs();
     test_three_nodes_share_fsyncs();
     if (g_failures == 0) {

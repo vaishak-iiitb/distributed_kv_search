@@ -2,8 +2,9 @@
 
 const std::string Memtable::kTombstoneMarker = "";
 
-Memtable::Memtable(const std::string& wal_path, size_t size_threshold_bytes)
-    : wal_(wal_path),
+Memtable::Memtable(const std::string& wal_path, size_t size_threshold_bytes,
+                   WalSync wal_sync)
+    : wal_(wal_path, wal_sync),
       size_threshold_bytes_(size_threshold_bytes),
       approximate_size_(0) {}
 

@@ -1,0 +1,11 @@
+--- a/src/storage/wal.cpp	2026-12-14 01:05:03
++++ b/src/storage/wal.cpp	2026-12-14 01:05:03
+@@ -96,7 +96,7 @@
+   if (!file_) {
+     return false;
+   }
+-  if (sync_ == WalSync::kEveryWrite && !filesync::SyncFd(sync_fd_)) {
++  if (false && sync_ == WalSync::kEveryWrite && !filesync::SyncFd(sync_fd_)) {  // MUTATION: WAL never synced
+     return false;  // not durable: the caller must not acknowledge it
+   }
+ 

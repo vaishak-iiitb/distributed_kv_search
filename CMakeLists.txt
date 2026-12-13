@@ -16,6 +16,7 @@ src/storage/bloom_filter.cpp
 src/storage/sstable.cpp
 src/storage/compaction.cpp
 src/storage/kv_engine.cpp
+src/storage/file_sync.cpp
 )
 target_include_directories(storage PUBLIC src)
 target_link_libraries(storage PUBLIC Threads::Threads)
@@ -55,6 +56,9 @@ add_test(NAME test_skiplist COMMAND test_skiplist)
 add_executable(test_wal test/unit/storage/test_wal.cpp)
 target_link_libraries(test_wal PRIVATE storage)
 add_test(NAME test_wal COMMAND test_wal)
+add_executable(test_durability test/unit/storage/test_durability.cpp)
+target_link_libraries(test_durability PRIVATE storage)
+add_test(NAME test_durability COMMAND test_durability)
 add_executable(test_wal_stdio test/unit/storage/test_wal_stdio.cpp)
 target_link_libraries(test_wal_stdio PRIVATE storage)
 add_test(NAME test_wal_stdio COMMAND test_wal_stdio)

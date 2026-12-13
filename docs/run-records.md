@@ -106,3 +106,13 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 17:57 | b395f5b | uncommitted changes | `./shard_node_test` | 20 | 20 | 0 | 0x20 | 52 | Darwin arm64 |
 | 2026-12-13 17:58 | b395f5b | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 31 | Darwin arm64 |
 | 2026-12-13 18:04 | b395f5b | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 397 | Darwin arm64 |
+| 2026-12-13 19:34 | 30ad96f | uncommitted changes | `./test_durability` | 20 | 20 | 0 | 0x20 | 3 | Darwin arm64 |
+| 2026-12-13 19:34 | 30ad96f | uncommitted changes | `./persistence_test` | 20 | 20 | 0 | 0x20 | 7 | Darwin arm64 |
+| 2026-12-13 19:34 | 30ad96f | uncommitted changes | `./persistent_node_test` | 20 | 20 | 0 | 0x20 | 3 | Darwin arm64 |
+| 2026-12-13 19:34 | 30ad96f | uncommitted changes | `./test_wal` | 20 | 20 | 0 | 0x20 | 0 | Darwin arm64 |
+| 2026-12-13 19:38 | 30ad96f | uncommitted changes | `./group_commit_test` | 20 | 14 | 6 | 0x14 1x6 | 199 | Darwin arm64 |
+| 2026-12-13 19:39 | 30ad96f | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 49 | Darwin arm64 |
+| 2026-12-13 19:41 | 30ad96f | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 129 | Darwin arm64 |
+| 2026-12-13 19:43 | 30ad96f | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 126 | Darwin arm64 |
+| 2026-12-13 19:50 | 30ad96f | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 450 | Darwin arm64 |
+| 2026-12-13 19:52 | 30ad96f | uncommitted changes | `./group_commit_test` | 20 | 20 | 0 | 0x20 | 59 | Darwin arm64 |

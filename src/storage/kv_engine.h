@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "storage/memtable.h"
+#include "storage/wal.h"
 
 // Composes Memtable + a list of immutable SSTables + Compactor into one
 // coherent, crash-recoverable key-value engine. See sections 1-3 of the
@@ -15,9 +16,16 @@ class KVEngine {
  public:
   // `data_dir`: where WAL and SSTable files live. Created if it doesn't
   // exist; scanned for pre-existing files (crash recovery) if it does.
+  //
+  // `wal_sync` (Phase 5, M4): kEveryWrite makes every acknowledged Put and
+  // Delete survive a power loss: the WAL is fsync'd per write, and a
+  // flushed or compacted SSTable is fsync'd (file and directory) before the
+  // WAL or the tables it replaces are deleted. kNone is for an engine under
+  // Raft, whose log is the durable copy (docs/phase5/durability.md).
   explicit KVEngine(const std::string& data_dir,
                      size_t memtable_threshold_bytes = 4 * 1024 * 1024,
-                     size_t compaction_threshold_files = 4);
+                     size_t compaction_threshold_files = 4,
+                     WalSync wal_sync = WalSync::kNone);
 
   KVEngine(const KVEngine&) = delete;
   KVEngine& operator=(const KVEngine&) = delete;
@@ -39,6 +47,7 @@ class KVEngine {
   std::string data_dir_;
   size_t memtable_threshold_bytes_;
   size_t compaction_threshold_files_;
+  WalSync wal_sync_;
 
   std::mutex mutex_;
   std::unique_ptr<Memtable> memtable_;

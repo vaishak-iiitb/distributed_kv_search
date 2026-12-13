@@ -430,3 +430,28 @@ Medians of 5 runs, Phase 4 → now:
   12,716 ops/s, and the ranges overlap. As in M2, three shards are not
   shown to be faster than one group on one 8-core machine. This is still
   STATUS limitation #6, for M11.
+
+## Follow-up found in M4: heartbeats resend batches already in flight
+
+With M4's slower syncs, `group_commit_test`'s 3-node leader sent about
+28,900 entries for 1,600 proposals under `F_FULLFSYNC`: 9 times the 3,200
+that two followers need. With plain fsync it sent 4,300–18,700 over 20
+runs, so even then up to 5.8 times what they need. The cause is M3c's loss
+recovery. A heartbeat to a peer with a request in flight carries a batch
+from `next_index`, which is the batch already in flight. When follower
+syncs are slow, most heartbeats fall inside that window. Followers skip
+the entries they already have, so the cost is network and decoding, not
+syncs.
+
+Leader fsyncs per proposal, 20 runs with plain fsync: 16 runs between
+0.14 and 0.19, and 4 runs between 0.29 and 0.38, which were also the runs
+with the most resent entries. Under `F_FULLFSYNC` the ratio was 0.50–0.52
+and the test's `fsyncs * 2 < proposals` check failed 6 of 20 runs.
+`group_commit_test` now pins plain fsync (`KV_FSYNC_MODE=plain`, next to
+its 2 ms delay knob), so it measures the group-commit logic and not the
+drive. After that it passed 20 of 20.
+
+The fix, not done yet: a heartbeat to a peer with a request in flight
+carries no entries (`prev_log_index` = its `match_index`), unless that
+request has gone unanswered for longer than a timeout, which `RaftNode`
+would track per peer. That keeps loss recovery and drops the resends.

@@ -37,10 +37,11 @@ int ParseId(const std::string& filename, const std::string& prefix,
 
 KVEngine::KVEngine(const std::string& data_dir,
                     size_t memtable_threshold_bytes,
-                    size_t compaction_threshold_files)
+                    size_t compaction_threshold_files, WalSync wal_sync)
     : data_dir_(data_dir),
       memtable_threshold_bytes_(memtable_threshold_bytes),
       compaction_threshold_files_(compaction_threshold_files),
+      wal_sync_(wal_sync),
       next_sstable_id_(0),
       next_wal_id_(0) {
   fs::create_directories(data_dir_);
@@ -80,13 +81,13 @@ KVEngine::KVEngine(const std::string& data_dir,
   if (existing_wal_id >= 0) {
     // Recovery path: rebuild the memtable exactly as it was pre-crash.
     memtable_ = std::make_unique<Memtable>(existing_wal_path,
-                                            memtable_threshold_bytes_);
+                                            memtable_threshold_bytes_, wal_sync_);
     memtable_->RecoverFromWal();
     next_wal_id_ = existing_wal_id + 1;
   } else {
     std::string wal_path =
         data_dir_ + "/wal_" + std::to_string(next_wal_id_++) + ".log";
-    memtable_ = std::make_unique<Memtable>(wal_path, memtable_threshold_bytes_);
+    memtable_ = std::make_unique<Memtable>(wal_path, memtable_threshold_bytes_, wal_sync_);
   }
 }
 
@@ -136,7 +137,8 @@ void KVEngine::MaybeFlush() {
       data_dir_ + "/sst_" + std::to_string(next_sstable_id_++) + ".sst";
   std::vector<MemtableEntry> entries = memtable_->AllSorted();
 
-  if (!SSTable::WriteFromEntries(sst_path, entries)) {
+  if (!SSTable::WriteFromEntries(sst_path, entries,
+                                 wal_sync_ == WalSync::kEveryWrite)) {
     // Flush failed — roll back the id and keep writing to the current
     // memtable/WAL rather than losing data or corrupting the id sequence.
     next_sstable_id_--;
@@ -150,7 +152,7 @@ void KVEngine::MaybeFlush() {
 
   std::string wal_path =
       data_dir_ + "/wal_" + std::to_string(next_wal_id_++) + ".log";
-  memtable_ = std::make_unique<Memtable>(wal_path, memtable_threshold_bytes_);
+  memtable_ = std::make_unique<Memtable>(wal_path, memtable_threshold_bytes_, wal_sync_);
 
   MaybeCompact();
 }
@@ -165,7 +167,8 @@ void KVEngine::MaybeCompact() {
       data_dir_ + "/sst_" + std::to_string(next_sstable_id_++) + ".sst";
 
   if (Compactor::CompactAll(sstable_paths_, compacted_path,
-                             /*delete_inputs_on_success=*/true)) {
+                             /*delete_inputs_on_success=*/true,
+                             /*sync=*/wal_sync_ == WalSync::kEveryWrite)) {
     sstable_paths_.clear();
     sstable_paths_.push_back(compacted_path);
   } else {

@@ -27,7 +27,8 @@ struct MemtableEntry {
 // one level up, using AllSorted() below.
 class Memtable {
  public:
-  Memtable(const std::string& wal_path, size_t size_threshold_bytes);
+  Memtable(const std::string& wal_path, size_t size_threshold_bytes,
+           WalSync wal_sync = WalSync::kNone);
 
   Memtable(const Memtable&) = delete;
   Memtable& operator=(const Memtable&) = delete;

@@ -1,5 +1,7 @@
 #include "raft/persistence.h"
 
+#include "storage/file_sync.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -95,12 +97,15 @@ bool FsyncPath(const std::string& path) {
 #else
     if (UnsafeNoFsync()) return true;
     SlowFsyncForTest();
-    FILE* f = std::fopen(path.c_str(), "rb+");
-    if (!f) return false;
-    const bool ok = (std::fflush(f) == 0) && (::fsync(fileno(f)) == 0);
-    std::fclose(f);
-    return ok;
+    return filesync::SyncFile(path);  // M4: F_FULLFSYNC on macOS
 #endif
+}
+
+// Phase 5 (M4): a created or renamed file is durable only once its
+// directory is. Skipped under KV_UNSAFE_NO_FSYNC like every other sync.
+bool SyncParentDir(const std::string& path) {
+    if (UnsafeNoFsync()) return true;
+    return filesync::SyncDir(filesync::ParentDir(path));
 }
 
 }  // namespace
@@ -121,7 +126,7 @@ bool TermVoteStore::Save(const PersistedTermVote& state) {
     if (!FsyncPath(tmp_path)) return false;
     if (counters_ != nullptr) NodeCounters::Add(counters_->fsyncs);
     if (std::rename(tmp_path.c_str(), path_.c_str()) != 0) return false;
-    return true;
+    return SyncParentDir(path_);  // M4: the rename itself must survive a power loss
 }
 
 std::optional<PersistedTermVote> TermVoteStore::Load() const {
@@ -151,14 +156,22 @@ PersistedLogStore::~PersistedLogStore() {
 
 bool PersistedLogStore::OpenLocked() {
     if (fd_ >= 0) return true;
+    const bool existed = ::access(path_.c_str(), F_OK) == 0;
     fd_ = ::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd_ < 0) return false;
+    // M4: a log file this call created exists after a power loss only once
+    // its directory entry is durable; until then every record in it is at risk.
+    if (!existed && !SyncParentDir(path_)) {
+        ::close(fd_);
+        fd_ = -1;
+        return false;
+    }
     // Bug I: drop a torn tail before the first append after a replay.
     if (valid_bytes_ >= 0) {
         const off_t size = ::lseek(fd_, 0, SEEK_END);
         if (size > static_cast<off_t>(valid_bytes_)) {
             if (::ftruncate(fd_, static_cast<off_t>(valid_bytes_)) != 0 ||
-                (!UnsafeNoFsync() && ::fsync(fd_) != 0)) {
+                (!UnsafeNoFsync() && !filesync::SyncFd(fd_))) {
                 ::close(fd_);
                 fd_ = -1;
                 return false;
@@ -212,7 +225,7 @@ bool PersistedLogStore::AppendBatch(const std::vector<LogEntry>& entries, bool s
     }
     if (sync) {
         if (!UnsafeNoFsync()) SlowFsyncForTest();
-        if (!UnsafeNoFsync() && ::fsync(fd_) != 0) return false;
+        if (!UnsafeNoFsync() && !filesync::SyncFd(fd_)) return false;
         CountFsync();
         durable_ = written_.load();  // fsync covers every earlier write too
     }
@@ -244,7 +257,7 @@ bool PersistedLogStore::SyncAppended() {
         // are covered by the NEXT sync, not this one.
         lock.unlock();
         if (!UnsafeNoFsync()) SlowFsyncForTest();
-        ok = UnsafeNoFsync() || ::fsync(fd) == 0;
+        ok = UnsafeNoFsync() || filesync::SyncFd(fd);
         ::close(fd);
         lock.lock();
         if (ok) {
@@ -289,6 +302,12 @@ bool PersistedLogStore::Rewrite(const Log& log) {
     ++generation_;
     valid_bytes_ = -1;  // the new file holds only whole records
     written_ = log.last_index();
+    // M4: the renamed file is not durable until its directory entry is.
+    if (!SyncParentDir(path_)) {
+        // Never claim more than the new file holds.
+        durable_ = std::min<std::uint64_t>(durable_.load(), log.last_index());
+        return false;
+    }
     durable_ = log.last_index();
     return true;
 }

@@ -10,27 +10,33 @@ enum class OpType : uint8_t {
   kDelete = 1,
 };
 
+// Phase 5 (M4). kNone: a record is flushed to the OS, not fsync'd; it
+// survives a crash of the process, not a power loss. Right under Raft,
+// where the Raft log is fsync'd and applied again on restart. kEveryWrite:
+// every Append is fsync'd (F_FULLFSYNC on macOS) before it returns; for the
+// standalone server, where the WAL is the only copy.
+enum class WalSync { kNone, kEveryWrite };
+
 struct WalRecord {
   std::string key;
   std::string value;  // empty/unused for kDelete
   OpType op_type;
 };
 
-// Append-only log of writes. Every Put/Delete is written here (flushed to the
-// OS) before being acknowledged. NOT fsync'd: a record survives a crash of
-// the process, but not a power loss or kernel crash. Under Raft that gap is
-// covered by the Raft log, which IS fsync'd and is applied again in full on
-// restart (docs/STATUS.md, "Observations not acted on").
+// Append-only log of writes. Every Put/Delete is written here before being
+// acknowledged: flushed to the OS, and with WalSync::kEveryWrite also
+// fsync'd (docs/phase5/durability.md).
 class Wal {
  public:
   // Opens (or creates) the WAL file at `path` for appending.
-  explicit Wal(const std::string& path);
+  explicit Wal(const std::string& path, WalSync sync = WalSync::kNone);
   ~Wal();
 
   Wal(const Wal&) = delete;
   Wal& operator=(const Wal&) = delete;
 
-  // Appends one record and flushes it to the OS (no fsync). Returns false on any
+  // Appends one record and flushes it to the OS (and fsyncs it with
+  // WalSync::kEveryWrite). Returns false on any
   // I/O failure (caller must NOT acknowledge the client if this fails).
   bool Append(const std::string& key, const std::string& value,
               OpType op_type);
@@ -52,4 +58,6 @@ class Wal {
 
   std::string path_;
   std::fstream file_;
+  WalSync sync_ = WalSync::kNone;
+  int sync_fd_ = -1;  // kEveryWrite: a read-only fd on the same file, for fsync
 };

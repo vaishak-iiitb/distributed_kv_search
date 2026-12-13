@@ -12,7 +12,7 @@ bool Compactor::ShouldCompact(size_t current_file_count, size_t threshold) {
 
 bool Compactor::CompactAll(const std::vector<std::string>& input_paths,
                             const std::string& output_path,
-                            bool delete_inputs_on_success) {
+                            bool delete_inputs_on_success, bool sync) {
   // Resolve every key to its newest version by reading input files in
   // oldest-to-newest order and letting later files overwrite earlier
   // ones in the map — last write wins, matching "newest version wins"
@@ -43,7 +43,7 @@ bool Compactor::CompactAll(const std::vector<std::string>& input_paths,
               return a.key < b.key;
             });
 
-  if (!SSTable::WriteFromEntries(output_path, merged)) {
+  if (!SSTable::WriteFromEntries(output_path, merged, sync)) {
     return false;
   }
 

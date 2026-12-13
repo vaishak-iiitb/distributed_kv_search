@@ -1,5 +1,7 @@
 #include "storage/sstable.h"
 
+#include "storage/file_sync.h"
+
 #include <algorithm>
 #include <fstream>
 
@@ -36,7 +38,8 @@ bool ReadLengthPrefixedString(std::ifstream& in, std::string* s) {
 }  // namespace
 
 bool SSTable::WriteFromEntries(const std::string& path,
-                                const std::vector<MemtableEntry>& entries) {
+                                const std::vector<MemtableEntry>& entries,
+                                bool sync) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out.is_open()) return false;
 
@@ -93,7 +96,14 @@ bool SSTable::WriteFromEntries(const std::string& path,
   WriteRaw(out, kMagicNumber);
 
   out.flush();
-  return static_cast<bool>(out);
+  if (!out) return false;
+  out.close();
+  if (out.fail()) return false;
+  if (sync) {
+    return filesync::SyncFile(path) &&
+           filesync::SyncDir(filesync::ParentDir(path));
+  }
+  return true;
 }
 
 SSTable::SSTable(const std::string& path)

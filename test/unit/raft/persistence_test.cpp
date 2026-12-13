@@ -1,4 +1,5 @@
 #include "raft/persistence.h"
+#include "storage/file_sync.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -381,6 +382,46 @@ void test_log_store_sync_appended_makes_written_records_durable() {
     remove_if_exists(path);
 }
 
+// M4: a rename or a newly created file is followed by a sync of its
+// directory; appending to an existing file is not.
+void test_directory_synced_after_create_and_rename() {
+    auto dirs = [] { return filesync::counts().dir_syncs.load(); };
+    const std::string state_path = "persistence_test_dirsync.state";
+    const std::string log_path = "persistence_test_dirsync.log";
+    remove_if_exists(state_path);
+    remove_if_exists(log_path);
+
+    raft::TermVoteStore votes(state_path);
+    auto d0 = dirs();
+    CHECK(votes.Save(raft::PersistedTermVote{3, 1}));  // write temp, fsync, rename
+    CHECK(dirs() - d0 == 1);
+
+    {
+        raft::PersistedLogStore store(log_path);
+        d0 = dirs();
+        CHECK(store.Append(1, "first"));  // creates the file
+        CHECK(dirs() - d0 == 1);
+        d0 = dirs();
+        CHECK(store.Append(1, "second"));  // existing file
+        CHECK(dirs() - d0 == 0);
+
+        raft::Log log;
+        log.append(1, "first");
+        d0 = dirs();
+        CHECK(store.Rewrite(log));  // temp file + rename
+        CHECK(dirs() - d0 == 1);
+    }
+    {
+        raft::PersistedLogStore reopened(log_path);
+        CHECK(reopened.Replay([](raft::Term, const std::string&) {}) == 1);
+        d0 = dirs();
+        CHECK(reopened.Append(1, "again"));  // the file exists: no directory sync
+        CHECK(dirs() - d0 == 0);
+    }
+    remove_if_exists(state_path);
+    remove_if_exists(log_path);
+}
+
 int main() {
     test_term_vote_missing_file_returns_nullopt();
     test_term_vote_round_trip_with_vote();
@@ -398,6 +439,7 @@ int main() {
     test_log_store_appends_after_torn_tail_survive_restart();
     test_log_store_batch_cut_mid_batch_replays_prefix();
     test_log_store_sync_appended_makes_written_records_durable();
+    test_directory_synced_after_create_and_rename();
 
     if (g_failures == 0) {
         std::printf("persistence_test: all checks passed\n");
