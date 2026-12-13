@@ -53,6 +53,10 @@ public:
 
     bool Get(const std::string& key, std::string* out_value);
 
+    // Phase 5 (M3a): this node's counters (STATS). Safe to read from any
+    // thread; RaftNode and ClientServer add their own counts to the same set.
+    NodeCounters& counters() { return counters_; }
+
 private:
     bool PersistTermVoteIfChanged(Term old_term, std::optional<NodeId> old_voted_for);
     bool PersistNewLogEntries(LogIndex old_log_size);
@@ -68,6 +72,8 @@ private:
     // persisted. See design notes §3.2 for why that's a bounded,
     // defensible simplification here, not a silent gap.
     std::map<ClientId, SequenceNum> last_applied_seq_;
+
+    NodeCounters counters_;
 };
 
 }  // namespace raft

@@ -1,6 +1,7 @@
 #include "raft/persistent_node.h"
 
 #include <cstdio>
+#include <variant>
 
 namespace {
 
@@ -203,6 +204,57 @@ void test_restart_recovers_truncated_log() {
 
 }  // namespace
 
+// Phase 5, Bug I, end to end: a follower crashes in the middle of writing a
+// log record, restarts, accepts and acknowledges two more entries, and
+// restarts again. All its entries must still be there. Before the fix the
+// two acknowledged entries were written after the torn bytes and could not
+// be read back.
+void test_follower_entries_after_torn_write_survive_second_restart() {
+    const std::string state_path = "pnode_test_torn.state";
+    const std::string log_path = "pnode_test_torn.log";
+    remove_if_exists(state_path);
+    remove_if_exists(log_path);
+    const auto append = [](raft::PersistentRaftNode& node, raft::LogIndex prev, raft::Term prev_term,
+                           const std::string& cmd) {
+        raft::AppendEntriesRequest req;
+        req.term = 1;
+        req.leader_id = 0;
+        req.prev_log_index = prev;
+        req.prev_log_term = prev_term;
+        req.entries = {raft::LogEntry{1, cmd}};
+        const auto r = node.Handle(0, raft::Received<raft::AppendEntriesRequest>{req}, 3);
+        bool acked = false;
+        for (const auto& out : r.result.messages) {
+            if (const auto* resp = std::get_if<raft::AppendEntriesResponse>(&out.message)) {
+                acked = resp->success && resp->match_index == prev + 1;
+            }
+        }
+        return r.persisted && acked;
+    };
+    {
+        raft::PersistentRaftNode node(1, state_path, log_path, "pnode_test_torn.kv");
+        CHECK(append(node, 0, 0, "a"));
+        CHECK(append(node, 1, 1, "b"));
+    }
+    {
+        std::FILE* f = std::fopen(log_path.c_str(), "ab");  // the torn record
+        const char partial[7] = {9, 9, 9, 9, 1, 0, 0};
+        std::fwrite(partial, 1, sizeof partial, f);
+        std::fclose(f);
+    }
+    {
+        raft::PersistentRaftNode node(1, state_path, log_path, "pnode_test_torn.kv");
+        CHECK(node.state().log.last_index() == 2);
+        CHECK(append(node, 2, 1, "c"));  // acknowledged to the leader
+        CHECK(append(node, 3, 1, "d"));
+    }
+    raft::PersistentRaftNode again(1, state_path, log_path, "pnode_test_torn.kv");
+    CHECK(again.state().log.last_index() == 4);
+    CHECK(again.state().log.at(4).has_value() && again.state().log.at(4)->command == "d");
+    remove_if_exists(state_path);
+    remove_if_exists(log_path);
+}
+
 int main() {
     test_fresh_node_has_default_state();
     test_restart_recovers_term_and_vote();
@@ -211,6 +263,7 @@ int main() {
     test_persistence_failure_yields_empty_result();
     test_persistence_failure_yields_empty_result();
     test_restart_recovers_truncated_log();
+    test_follower_entries_after_torn_write_survive_second_restart();
 
     if (g_failures == 0) {
         std::printf("persistent_node_test: all checks passed\n");

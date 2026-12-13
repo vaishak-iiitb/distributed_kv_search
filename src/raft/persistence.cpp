@@ -1,11 +1,15 @@
 #include "raft/persistence.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <fstream>
+#include <sstream>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -98,6 +102,7 @@ bool TermVoteStore::Save(const PersistedTermVote& state) {
         if (!out) return false;
     }
     if (!FsyncPath(tmp_path)) return false;
+    if (counters_ != nullptr) NodeCounters::Add(counters_->fsyncs);
     if (std::rename(tmp_path.c_str(), path_.c_str()) != 0) return false;
     return true;
 }
@@ -123,6 +128,32 @@ std::optional<PersistedTermVote> TermVoteStore::Load() const {
 
 PersistedLogStore::PersistedLogStore(std::string path) : path_(std::move(path)) {}
 
+PersistedLogStore::~PersistedLogStore() {
+    if (fd_ >= 0) ::close(fd_);
+}
+
+bool PersistedLogStore::OpenLocked() {
+    if (fd_ >= 0) return true;
+    fd_ = ::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd_ < 0) return false;
+    // Bug I: drop a torn tail before the first append after a replay.
+    if (valid_bytes_ >= 0) {
+        const off_t size = ::lseek(fd_, 0, SEEK_END);
+        if (size > static_cast<off_t>(valid_bytes_)) {
+            if (::ftruncate(fd_, static_cast<off_t>(valid_bytes_)) != 0 ||
+                (!UnsafeNoFsync() && ::fsync(fd_) != 0)) {
+                ::close(fd_);
+                fd_ = -1;
+                return false;
+            }
+            std::fprintf(stderr, "raft log %s: cut a torn tail of %lld byte(s) after replay\n",
+                         path_.c_str(), static_cast<long long>(size) - valid_bytes_);
+        }
+        valid_bytes_ = -1;
+    }
+    return true;
+}
+
 std::uint32_t PersistedLogStore::Checksum(Term term, const std::string& command) {
     std::uint32_t h = Fnv1a(&term, sizeof(term), 2166136261u);
     h = Fnv1a(command.data(), command.size(), h);
@@ -130,17 +161,77 @@ std::uint32_t PersistedLogStore::Checksum(Term term, const std::string& command)
 }
 
 bool PersistedLogStore::Append(Term term, const std::string& command) {
-    {
-        std::ofstream out(path_, std::ios::binary | std::ios::app);
-        if (!out) return false;
-        WriteU32LE(out, Checksum(term, command));
-        WriteU64LE(out, term);
-        WriteU32LE(out, static_cast<std::uint32_t>(command.size()));
-        out.write(command.data(), static_cast<std::streamsize>(command.size()));
-        out.flush();
-        if (!out) return false;
+    return AppendBatch({LogEntry{term, command}}, /*sync=*/true);
+}
+
+bool PersistedLogStore::AppendBatch(const std::vector<LogEntry>& entries, bool sync) {
+    if (entries.empty() && !sync) return true;
+    std::ostringstream buf;
+    for (const LogEntry& e : entries) {
+        WriteU32LE(buf, Checksum(e.term, e.command));
+        WriteU64LE(buf, e.term);
+        WriteU32LE(buf, static_cast<std::uint32_t>(e.command.size()));
+        buf.write(e.command.data(), static_cast<std::streamsize>(e.command.size()));
     }
-    return FsyncPath(path_);
+    const std::string bytes = buf.str();
+
+    std::lock_guard<std::mutex> lock(file_mutex_);
+    if (!OpenLocked()) return false;
+    std::size_t done = 0;
+    while (done < bytes.size()) {
+        const ssize_t n = ::write(fd_, bytes.data() + done, bytes.size() - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        done += static_cast<std::size_t>(n);
+    }
+    // written_ only after the bytes are in the file, so a concurrent
+    // SyncAppended never claims durability for records it has not covered.
+    written_ += entries.size();
+    if (counters_ != nullptr && !entries.empty()) {
+        NodeCounters::Add(counters_->log_records_written, entries.size());
+        NodeCounters::Add(counters_->log_writes);
+    }
+    if (sync) {
+        if (!UnsafeNoFsync() && ::fsync(fd_) != 0) return false;
+        CountFsync();
+        durable_ = written_.load();  // fsync covers every earlier write too
+    }
+    return true;
+}
+
+bool PersistedLogStore::SyncAppended() {
+    std::lock_guard<std::mutex> one_syncer(sync_mutex_);
+    std::uint64_t target = 0;
+    std::uint64_t generation = 0;
+    int fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(file_mutex_);
+        target = written_.load();
+        if (durable_.load() >= target) return true;  // an earlier fsync covered us
+        generation = generation_;
+        if (fd_ < 0) return false;
+        // A duplicate shares the open file, so fsync on it syncs the same
+        // file; and Rewrite may close fd_ while we are in fsync below.
+        fd = ::dup(fd_);
+        if (fd < 0) return false;
+    }
+    // The fsync runs without file_mutex_: appends continue meanwhile and are
+    // covered by the NEXT sync, not this one (target was read above).
+    const bool ok = UnsafeNoFsync() || ::fsync(fd) == 0;
+    ::close(fd);
+    if (!ok) return false;
+    std::lock_guard<std::mutex> lock(file_mutex_);
+    CountFsync();
+    // After a Rewrite the file synced here is gone; Rewrite itself made the
+    // new file durable and set durable_.
+    if (generation == generation_ && target > durable_.load()) durable_ = target;
+    return true;
+}
+
+void PersistedLogStore::CountFsync() const {
+    if (counters_ != nullptr) NodeCounters::Add(counters_->fsyncs);
 }
 
 bool PersistedLogStore::Rewrite(const Log& log) {
@@ -161,7 +252,17 @@ bool PersistedLogStore::Rewrite(const Log& log) {
         if (!out) return false;
     }
     if (!FsyncPath(tmp_path)) return false;
+    CountFsync();
+    std::lock_guard<std::mutex> lock(file_mutex_);
+    if (fd_ >= 0) {
+        ::close(fd_);  // it refers to the file about to be replaced
+        fd_ = -1;
+    }
     if (std::rename(tmp_path.c_str(), path_.c_str()) != 0) return false;
+    ++generation_;
+    valid_bytes_ = -1;  // the new file holds only whole records
+    written_ = log.last_index();
+    durable_ = log.last_index();
     return true;
 }
 
@@ -171,6 +272,7 @@ std::size_t PersistedLogStore::Replay(
     if (!in) return 0;
 
     std::size_t count = 0;
+    long long valid = 0;  // bytes up to the end of the last good record
     while (true) {
         std::uint32_t stored_checksum = 0;
         if (!ReadU32LE(in, stored_checksum)) break;
@@ -191,7 +293,14 @@ std::size_t PersistedLogStore::Replay(
 
         callback(term, command);
         ++count;
+        valid = static_cast<long long>(in.tellg());
     }
+    // Everything replayed was read back from the file, so it is on disk.
+    // Anything after `valid` is a torn or corrupt tail: OpenLocked cuts it
+    // off before the next append (Bug I).
+    written_ = count;
+    durable_ = count;
+    valid_bytes_ = valid;
     return count;
 }
 

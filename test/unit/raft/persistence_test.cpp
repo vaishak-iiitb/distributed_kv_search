@@ -261,6 +261,45 @@ void test_log_store_rewrite_of_empty_log_empties_file() {
 
 }  // namespace
 
+// Phase 5 (Bug I). A crash in the middle of an append leaves a torn record at
+// the end of the file. Replay stops before it, as it should. But the store
+// used to APPEND new records after the torn bytes, so on the NEXT restart
+// Replay stopped at the same torn record again, and every record written
+// since the first restart was unreadable, though each was fsync'd and (on a
+// follower) acknowledged. The store must cut the torn tail off before
+// appending after a replay.
+void test_log_store_appends_after_torn_tail_survive_restart() {
+    const std::string path = "persistence_test_log_torn.bin";
+    remove_if_exists(path);
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.Append(1, "cmd1"));
+        CHECK(store.Append(1, "cmd2"));
+    }
+    {
+        std::ofstream raw(path, std::ios::binary | std::ios::app);
+        const char garbage[5] = {1, 2, 3, 4, 5};  // a record cut off mid-header
+        raw.write(garbage, sizeof(garbage));
+    }
+    {
+        // "Restart": replay, then keep going.
+        raft::PersistedLogStore store(path);
+        CHECK(store.Replay([](raft::Term, const std::string&) {}) == 2);
+        CHECK(store.Append(2, "cmd3"));
+        CHECK(store.Append(2, "cmd4"));
+    }
+    {
+        // Second restart: all four records must be readable.
+        raft::PersistedLogStore store(path);
+        std::vector<std::string> replayed;
+        const std::size_t count =
+            store.Replay([&](raft::Term, const std::string& c) { replayed.push_back(c); });
+        CHECK(count == 4);
+        CHECK(replayed.size() == 4 && replayed[2] == "cmd3" && replayed[3] == "cmd4");
+    }
+    remove_if_exists(path);
+}
+
 int main() {
     test_term_vote_missing_file_returns_nullopt();
     test_term_vote_round_trip_with_vote();
@@ -275,6 +314,7 @@ int main() {
     test_log_store_replay_stops_at_corrupted_record();
     test_log_store_rewrite_replaces_contents();
     test_log_store_rewrite_of_empty_log_empties_file();
+    test_log_store_appends_after_torn_tail_survive_restart();
 
     if (g_failures == 0) {
         std::printf("persistence_test: all checks passed\n");

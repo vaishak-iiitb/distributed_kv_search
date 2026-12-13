@@ -25,7 +25,11 @@
 //
 // One CSV row per run (header written if the file is new):
 //   commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,
-//   keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync
+//   keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,
+//   fsyncs_per_write,appends_per_write,entries_per_append
+// The last three (Phase 5, M3a) come from the nodes' STATS counters over the
+// measured window, summed over every node on the write path (all replicas),
+// divided by the writes proposed. Empty when there were no writes.
 //
 // The measured numbers depend on this machine and on everything else it is
 // doing; docs/benchmarks.md is generated from the CSV, never typed.
@@ -52,6 +56,7 @@
 #include <thread>
 #include <vector>
 
+#include "net/line_client.h"
 #include "process_harness.h"
 #include "raft/client_server.h"
 #include "raft/raft_node.h"
@@ -107,11 +112,36 @@ struct Client {
     std::function<bool(const std::string&, const std::string&)> put;
 };
 
+// Phase 5 (M3a): counter totals over the nodes on the write path, from each
+// node's STATS line (or, in process, its NodeCounters). Empty for "engine".
+using Counters = std::map<std::string, long long>;
+
+void AddStatsLine(const std::string& line, Counters* into) {
+    std::size_t pos = 0;
+    while ((pos = line.find('=', pos)) != std::string::npos) {
+        const std::size_t name_start = line.rfind(' ', pos) + 1;
+        const std::string name = line.substr(name_start, pos - name_start);
+        const long long v = std::atoll(line.c_str() + pos + 1);
+        if (name != "role") (*into)[name] += v;
+        ++pos;
+    }
+}
+
+Counters StatsFrom(const std::vector<sharding::Endpoint>& nodes) {
+    Counters total;
+    for (const auto& e : nodes) {
+        const auto r = net::LineClient::RoundTrip(e.host, e.port, "STATS", 2000);
+        if (r && r->rfind("STATS ", 0) == 0) AddStatsLine(*r, &total);
+    }
+    return total;
+}
+
 class Backend {
 public:
     virtual ~Backend() = default;
     virtual bool Start() = 0;
     virtual Client MakeClient(int thread) = 0;
+    virtual Counters ReadCounters() { return {}; }
 };
 
 class EngineBackend : public Backend {
@@ -178,6 +208,7 @@ public:
                     return c->Put(k, v).status == sharding::RaftGroupClient::Status::kOk;
                 }};
     }
+    Counters ReadCounters() override { return StatsFrom(endpoints_); }
     ~RaftGroupBackend() override {
         for (auto& p : procs_) p->Terminate(5000);
     }
@@ -267,6 +298,13 @@ public:
                     return c->Put(k, v).status == sharding::RaftGroupClient::Status::kOk;
                 }};
     }
+    Counters ReadCounters() override {
+        std::vector<sharding::Endpoint> shard_nodes;
+        for (int s = 0; s < 3; ++s) {
+            for (int n = 0; n < 3; ++n) shard_nodes.push_back({"127.0.0.1", kShardClient + s * 10 + n});
+        }
+        return StatsFrom(shard_nodes);
+    }
     ~ShardedBackend() override {
         for (auto it = procs_.rbegin(); it != procs_.rend(); ++it) (*it)->Terminate(5000);
     }
@@ -330,6 +368,11 @@ public:
                     return leader->ProposePutAndWait(id, (*seq)++, k, v, raft::Duration(2000)).committed;
                 }};
     }
+    Counters ReadCounters() override {
+        Counters total;
+        for (auto& n : nodes_) AddStatsLine(" " + n->Counters().Format(), &total);
+        return total;
+    }
     ~InProcBackend() override {
         for (auto& n : nodes_) {
             if (n) n->Stop();
@@ -343,6 +386,13 @@ private:
     std::unique_ptr<raft::RaftNode> nodes_[3];
     raft::RaftNode* leader_ = nullptr;
 };
+
+std::string Fixed(double v) {
+    if (v < 0) return "";
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.2f", v);
+    return buf;
+}
 
 std::string Machine() {
 #if defined(__APPLE__)
@@ -480,7 +530,21 @@ int main(int argc, char** argv) {
             }
         });
     }
+    std::this_thread::sleep_until(t_measure);
+    const Counters before = backend->ReadCounters();
     for (auto& w : workers) w.join();
+    const Counters after = backend->ReadCounters();
+    const auto delta = [&](const std::string& k) -> double {
+        const auto a = after.find(k), b = before.find(k);
+        return static_cast<double>((a == after.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second));
+    };
+    // Per leader-side proposal (one per write), over the measured window.
+    // -1 = not measured (engine config, or no writes in the window).
+    const double proposals = delta("proposals");
+    const double nonempty_appends = delta("append_entries_sent") - delta("append_entries_empty");
+    const double fsyncs_per_write = proposals > 0 ? delta("fsyncs") / proposals : -1;
+    const double appends_per_write = proposals > 0 ? delta("append_entries_sent") / proposals : -1;
+    const double entries_per_append = nonempty_appends > 0 ? delta("entries_sent") / nonempty_appends : -1;
 
     std::vector<std::uint32_t> all;
     long errs = 0;
@@ -500,7 +564,8 @@ int main(int argc, char** argv) {
     std::ofstream csv(o.csv, std::ios::app);
     if (new_file) {
         csv << "commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,keys,value_size,seed,run,"
-               "ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync\n";
+               "ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,"
+               "fsyncs_per_write,appends_per_write,entries_per_append\n";
     }
 #ifdef NDEBUG
     const char* build = "release";
@@ -514,7 +579,8 @@ int main(int argc, char** argv) {
         << o.warmup << "," << o.keys << "," << o.value_size << "," << o.seed << "," << o.run << ","
         << all.size() << "," << errs << "," << static_cast<long>(ops_per_sec) << "," << pct(0.50) << ","
         << pct(0.95) << "," << pct(0.99) << "," << pct(0.999) << "," << (all.empty() ? 0 : all.back()) << ","
-        << fsync_mode << "\n";
+        << fsync_mode << "," << Fixed(fsyncs_per_write) << "," << Fixed(appends_per_write) << ","
+        << Fixed(entries_per_append) << "\n";
     std::printf("%s %s %s run %d: %.0f ops/s, p50 %u us, p99 %u us, p99.9 %u us, %ld errors\n", o.config.c_str(),
                 o.workload.c_str(), o.dist.c_str(), o.run, ops_per_sec, pct(0.50), pct(0.99), pct(0.999), errs);
     backend.reset();

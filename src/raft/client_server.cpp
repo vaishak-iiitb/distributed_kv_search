@@ -1,6 +1,8 @@
 #include "raft/client_server.h"
 
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 
 #include "net/start_failed.h"
 
@@ -29,6 +31,28 @@ bool write_all(int fd, const char* data, std::size_t len) {
 
 }  // namespace
 
+namespace {
+
+// Benchmark knob ONLY (docs/phase5/sharding-scaling.md, hypothesis H1).
+// KV_CLIENT_SERVER_THREADS=<n> overrides the pool size every ClientServer in
+// the process is built with, so the server processes the benchmark starts
+// can be run with a bigger pool without a rebuild. Unset: the constructor
+// argument is used, as before.
+std::size_t PoolSizeFromEnv(std::size_t requested) {
+    const char* v = std::getenv("KV_CLIENT_SERVER_THREADS");
+    if (v == nullptr || *v == '\0') return requested;
+    const long n = std::strtol(v, nullptr, 10);
+    if (n < 1 || n > 4096) return requested;
+    static bool warned = false;
+    if (!warned) {
+        warned = true;
+        std::fprintf(stderr, "NOTE: KV_CLIENT_SERVER_THREADS=%ld: ClientServer pool size overridden\n", n);
+    }
+    return static_cast<std::size_t>(n);
+}
+
+}  // namespace
+
 ClientServer::ClientServer(int port, RaftNode* node,
                            std::map<NodeId, PeerAddress> client_peer_addresses,
                            Duration propose_timeout, std::size_t thread_pool_size)
@@ -36,7 +60,7 @@ ClientServer::ClientServer(int port, RaftNode* node,
       node_(node),
       client_peer_addresses_(std::move(client_peer_addresses)),
       propose_timeout_(propose_timeout),
-      pool_(thread_pool_size) {}
+      pool_(PoolSizeFromEnv(thread_pool_size)) {}
 
 ClientServer::~ClientServer() { Stop(); }
 
@@ -113,6 +137,7 @@ void ClientServer::AcceptLoop() {
     while (true) {
         const int client_fd = accept_stopper_.Accept(listen_fd_);
         if (client_fd < 0) break;
+        NodeCounters::Add(node_->Counters().client_connections);
         pool_.Enqueue([this, client_fd] { HandleClient(client_fd); });
     }
 }
@@ -203,6 +228,13 @@ std::string ClientServer::HandleLine(const std::string& line) {
     std::istringstream iss(line);
     std::string verb;
     iss >> verb;
+    NodeCounters::Add(node_->Counters().client_requests);
+    // Phase 5 (M3a): counters for measurement, any node, any role.
+    // Reply: "STATS role=<Leader|Follower|Candidate> fsyncs=... ..." (one line).
+    if (verb == "STATS") {
+        return std::string("STATS role=") + to_string(node_->CurrentRole()) + " " +
+               node_->Counters().Format() + "\n";
+    }
     // Leadership probe for clients that need to read from the leader
     // (RaftGroupClient::Get). Same redirect answer as a rejected write.
     if (verb == "LEADER") {

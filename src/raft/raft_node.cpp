@@ -81,6 +81,10 @@ void RaftNode::SendTo(NodeId to, const Message& message) {
     // A reply to it was therefore produced after the round started, which is
     // after every read waiting for that round arrived (raft/read_index.h).
     if (const auto* req = std::get_if<AppendEntriesRequest>(&message)) {
+        NodeCounters& c = node_.counters();  // lock-free: atomics only
+        NodeCounters::Add(c.append_entries_sent);
+        if (req->entries.empty()) NodeCounters::Add(c.append_entries_empty);
+        NodeCounters::Add(c.entries_sent, req->entries.size());
         AppendEntriesRequest stamped = *req;
         stamped.read_round = read_round_stamp_.load();
         transport_.Send(to, stamped);
@@ -244,6 +248,7 @@ HandleResult RaftNode::AppendLeaderNoopLocked() {
 
 std::vector<std::pair<NodeId, AppendEntriesRequest>> RaftNode::StartReadRoundLocked() {
     read_round_stamp_ = read_rounds_.StartBroadcast();
+    NodeCounters::Add(node_.counters().read_rounds);
     std::vector<std::pair<NodeId, AppendEntriesRequest>> out;
     for (const auto& [peer_id, addr] : config_.peers) {
         (void)addr;
@@ -278,6 +283,7 @@ void RaftNode::DrivingLoop() {
                     // starts it.
                     if (read_rounds_.ShouldBroadcast(cluster_size_, /*force=*/true)) {
                         read_round_stamp_ = read_rounds_.StartBroadcast();
+                        NodeCounters::Add(node_.counters().read_rounds);
                     }
                     for (const auto& [peer_id, addr] : config_.peers) {
                         (void)addr;

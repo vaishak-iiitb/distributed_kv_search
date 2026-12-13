@@ -10,6 +10,8 @@ PersistentRaftNode::PersistentRaftNode(NodeId self_id, std::string state_path,
       log_store_(std::move(log_path)),
       kv_engine_(kv_data_dir) {
     state_.self_id = self_id;
+    term_store_.SetCounters(&counters_);
+    log_store_.SetCounters(&counters_);
 
     log_store_.Replay([this](Term term, const std::string& command) {
         state_.log.append(term, command);
@@ -67,6 +69,7 @@ void PersistentRaftNode::ApplyPutIfNewer(const Command& cmd) {
 }
 
 void PersistentRaftNode::ApplyCommitted(const std::vector<LogEntry>& to_apply) {
+    NodeCounters::Add(counters_.entries_applied, to_apply.size());
     for (const LogEntry& entry : to_apply) {
         if (is_noop_command(entry.command)) continue;  // leader's new-term no-op: nothing to apply
         const auto cmd = decode_command(entry.command);
@@ -135,6 +138,7 @@ PersistentRaftNode::DurableProposeResult PersistentRaftNode::Propose(std::string
     if (!PersistNewLogEntries(old_log_size)) {
         return DurableProposeResult{ProposeResult{}, /*persisted=*/false};
     }
+    NodeCounters::Add(counters_.proposals);
 
     ApplyCommitted(result.to_send.to_apply);
 

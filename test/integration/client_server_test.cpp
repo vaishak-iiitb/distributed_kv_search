@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -220,6 +221,32 @@ void test_put_get_and_redirect_over_real_sockets() {
     const auto malformed_resp =
         SendLine(client_base_port + static_cast<int>(*leader_id), "PUT not enough fields");
     CHECK(malformed_resp.has_value() && malformed_resp->rfind("ERROR", 0) == 0);
+
+    // Phase 5 (M3a): STATS. The leader proposed, fsync'd, applied and sent
+    // AppendEntries carrying entries; a follower wrote the entries to disk.
+    const auto counter = [](const std::string& line, const std::string& name) -> long long {
+        const auto at = line.find(" " + name + "=");
+        if (at == std::string::npos) return -1;
+        return std::atoll(line.c_str() + at + name.size() + 2);
+    };
+    const auto leader_stats = SendLine(client_base_port + static_cast<int>(*leader_id), "STATS");
+    CHECK(leader_stats.has_value());
+    if (leader_stats) {
+        CHECK(leader_stats->rfind("STATS role=Leader ", 0) == 0);
+        CHECK(counter(*leader_stats, "proposals") >= 3);  // no-op, PUTs, DELETE
+        CHECK(counter(*leader_stats, "fsyncs") >= 3);
+        CHECK(counter(*leader_stats, "entries_applied") >= 3);
+        CHECK(counter(*leader_stats, "append_entries_sent") > 0);
+        CHECK(counter(*leader_stats, "entries_sent") >= 3);
+        CHECK(counter(*leader_stats, "client_requests") > 0);
+    }
+    CHECK(WaitUntil(
+        [&] {
+            const auto f = SendLine(client_base_port + static_cast<int>(follower_id), "STATS");
+            return f.has_value() && f->rfind("STATS role=Follower ", 0) == 0 &&
+                   counter(*f, "log_records_written") >= 3 && counter(*f, "proposals") == 0;
+        },
+        std::chrono::milliseconds(2000)));
 
     for (auto& server : servers) server->Stop();
     for (auto& node : nodes) node->Stop();

@@ -110,6 +110,11 @@ public:
 
     Role CurrentRole();
 
+    // Phase 5 (M3a): this node's counters (fsyncs, AppendEntries sent, ...).
+    // The counters are atomics, so this needs no lock and may be read while
+    // the node runs. Formatted by NodeCounters::Format for the STATS command.
+    NodeCounters& Counters() { return node_.counters(); }
+
     // Fault injection for tests. Production code never installs a filter.
     // The filter is consulted for every Raft message this node sends
     // (outgoing = true, peer = destination) or receives (outgoing = false,
