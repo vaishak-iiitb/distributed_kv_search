@@ -167,6 +167,10 @@ sharding::RaftGroupClientOptions BenchClientOptions() {
     sharding::RaftGroupClientOptions o;
     o.attempt_timeout_ms = 3000;
     o.overall_timeout_ms = 10000;
+    // KV_BENCH_ONE_SHOT=1: a new connection per request, as before Phase 5
+    // M3d, to measure what persistent connections change.
+    const char* one_shot = std::getenv("KV_BENCH_ONE_SHOT");
+    o.persistent_connections = !(one_shot != nullptr && std::string(one_shot) == "1");
     return o;
 }
 
@@ -287,7 +291,10 @@ public:
             std::chrono::milliseconds(60000), std::chrono::milliseconds(200));
     }
     Client MakeClient(int) override {
-        auto c = std::make_shared<sharding::ClientRouter>(meta_);
+        sharding::ClientRouterOptions ro;
+        ro.shard_options.persistent_connections = BenchClientOptions().persistent_connections;
+        ro.metadata_options.persistent_connections = ro.shard_options.persistent_connections;
+        auto c = std::make_shared<sharding::ClientRouter>(meta_, ro);
         return {[c](const std::string& k, std::string* v) {
                     const auto r = c->Get(k);
                     if (r.status == sharding::RaftGroupClient::Status::kOk) *v = r.value;

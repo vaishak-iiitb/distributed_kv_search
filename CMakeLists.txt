@@ -158,6 +158,9 @@ add_test(NAME group_commit_test COMMAND group_commit_test)
 add_executable(client_server_test test/integration/client_server_test.cpp)
 target_link_libraries(client_server_test PRIVATE raft)
 add_test(NAME client_server_test COMMAND client_server_test)
+add_executable(client_server_idle_test test/integration/client_server_idle_test.cpp)
+target_link_libraries(client_server_idle_test PRIVATE raft net sharding)
+add_test(NAME client_server_idle_test COMMAND client_server_idle_test)
 
 # --- server binary + manual CLI client ---
 add_executable(kv_server src/server_main.cpp)

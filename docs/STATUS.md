@@ -27,11 +27,17 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
    are limited to ones that keep every key's owner and node list.
 3. Durability: plain `fsync` (not `F_FULLFSYNC` on macOS) for Raft state;
    the storage engine's WAL is never fsync'd.
-4. Replication: one entry per AppendEntries, no batching; concurrent
+4. ~~Replication: one entry per AppendEntries, no batching; concurrent
    proposals can be reordered and retried (a third of acks were rejections
-   with 8 writers, [phase3/append-storm.md](phase3/append-storm.md)).
-5. Client port concurrency capped at 4 per node (`ClientServer` pool); by
-   code reading, idle connections could stall it (untested).
+   with 8 writers, [phase3/append-storm.md](phase3/append-storm.md)).~~
+   **Fixed in Phase 5 (M3c)**: per-peer FIFO sends, batches of up to 64
+   entries, one request in flight per peer; 0 rejections in
+   `group_commit_test` (3,212 before). [phase5/throughput.md](phase5/throughput.md).
+5. ~~Client port concurrency capped at 4 per node (`ClientServer` pool); by
+   code reading, idle connections could stall it (untested).~~ **Fixed in
+   Phase 5 (M3d)**: a thread per connection, capped at 512. Shown first:
+   8 idle connections made a 9th client wait past 1 s in 3 / 3 runs on the
+   old server (`client_server_idle_test`). [phase5/throughput.md](phase5/throughput.md).
 6. Sharding showed no scaling on one 8-core machine (benchmarks.md).
    Diagnosed in Phase 5 (M2, [phase5/sharding-scaling.md](phase5/sharding-scaling.md)):
    not CPU, client or (measurably) disk, but the replication protocol.
@@ -124,7 +130,9 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   while making `multi_shard_test` phase 3 reliable
   ([phase3/live-map-refresh.md](phase3/live-map-refresh.md)). Not changed:
   persistent connections are a client redesign. The Step 9 benchmarks have
-  to account for it.
+  to account for it. **Fixed in Phase 5 (M3d)**: `RaftGroupClient` keeps
+  one connection per node; 2,000 writes open 1 connection (2,000 before),
+  measured against the real server by `client_server_idle_test`.
 
 - The storage WAL (`src/storage/wal.cpp`) flushes to the OS but never
   fsyncs, although its header used to say it did (corrected). A record

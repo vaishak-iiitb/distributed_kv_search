@@ -31,27 +31,6 @@ bool write_all(int fd, const char* data, std::size_t len) {
 
 }  // namespace
 
-namespace {
-
-// Benchmark knob ONLY (docs/phase5/sharding-scaling.md, hypothesis H1).
-// KV_CLIENT_SERVER_THREADS=<n> overrides the pool size every ClientServer in
-// the process is built with, so the server processes the benchmark starts
-// can be run with a bigger pool without a rebuild. Unset: the constructor
-// argument is used, as before.
-std::size_t PoolSizeFromEnv(std::size_t requested) {
-    const char* v = std::getenv("KV_CLIENT_SERVER_THREADS");
-    if (v == nullptr || *v == '\0') return requested;
-    const long n = std::strtol(v, nullptr, 10);
-    if (n < 1 || n > 4096) return requested;
-    static bool warned = false;
-    if (!warned) {
-        warned = true;
-        std::fprintf(stderr, "NOTE: KV_CLIENT_SERVER_THREADS=%ld: ClientServer pool size overridden\n", n);
-    }
-    return static_cast<std::size_t>(n);
-}
-
-}  // namespace
 
 ClientServer::ClientServer(int port, RaftNode* node,
                            std::map<NodeId, PeerAddress> client_peer_addresses,
@@ -59,8 +38,9 @@ ClientServer::ClientServer(int port, RaftNode* node,
     : port_(port),
       node_(node),
       client_peer_addresses_(std::move(client_peer_addresses)),
-      propose_timeout_(propose_timeout),
-      pool_(PoolSizeFromEnv(thread_pool_size)) {}
+      propose_timeout_(propose_timeout) {
+    (void)thread_pool_size;
+}
 
 ClientServer::~ClientServer() { Stop(); }
 
@@ -122,14 +102,31 @@ void ClientServer::Stop() {
         listen_fd_ = -1;
     }
 
+    // Unblock every connection's read; each thread then closes its own fd.
+    // A thread in the middle of a request finishes it first (the Raft wait
+    // is bounded by propose_timeout_), and its write fails harmlessly.
     {
         std::lock_guard<std::mutex> lock(inbound_mutex_);
         for (int fd : inbound_fds_) {
             ::shutdown(fd, SHUT_RDWR);
         }
     }
-    // pool_'s destructor (run via this object's own destructor, after
-    // Stop() returns) joins every worker — see design notes §3.2.
+    // Every connection's fd was registered by the accept thread before its
+    // thread started, and the accept thread is joined, so each one is now
+    // unblocked or about to be.
+    for (auto& c : connections_) c.thread.join();
+    connections_.clear();
+}
+
+void ClientServer::JoinFinishedConnections() {
+    for (auto it = connections_.begin(); it != connections_.end();) {
+        if (it->done->load()) {
+            it->thread.join();
+            it = connections_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void ClientServer::AcceptLoop() {
@@ -138,15 +135,30 @@ void ClientServer::AcceptLoop() {
         const int client_fd = accept_stopper_.Accept(listen_fd_);
         if (client_fd < 0) break;
         NodeCounters::Add(node_->Counters().client_connections);
-        pool_.Enqueue([this, client_fd] { HandleClient(client_fd); });
+        JoinFinishedConnections();
+        if (connections_.size() >= max_connections_) {
+            static const char kBusy[] = "ERROR busy\n";
+            (void)write_all(client_fd, kBusy, sizeof(kBusy) - 1);
+            ::close(client_fd);
+            continue;
+        }
+        // Registered here, before the thread exists, so a Stop() that has
+        // already begun can't miss this fd when it shuts connections down.
+        {
+            std::lock_guard<std::mutex> lock(inbound_mutex_);
+            inbound_fds_.push_back(client_fd);
+        }
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        connections_.push_back(Connection{std::thread([this, client_fd, done] {
+                                              HandleClient(client_fd);
+                                              done->store(true);
+                                          }),
+                                          done});
     }
 }
 
 void ClientServer::HandleClient(int fd) {
-    {
-        std::lock_guard<std::mutex> lock(inbound_mutex_);
-        inbound_fds_.push_back(fd);
-    }
+    // fd is already in inbound_fds_ (AcceptLoop put it there).
 
     std::string buffer;
     char chunk[4096];

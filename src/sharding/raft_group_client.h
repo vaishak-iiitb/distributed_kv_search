@@ -1,10 +1,17 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace net {
+class LineConnection;
+}
 
 namespace sharding {
 
@@ -31,6 +38,9 @@ struct RaftGroupClientOptions {
     int retry_backoff_ms = 50;
     // 0 = pick a random id. Tests pin it to make assertions about wire lines.
     std::uint64_t client_id = 0;
+    // Phase 5 (M3d): keep one connection open per node and reuse it. False:
+    // a new connection per request, as before (kept for comparison).
+    bool persistent_connections = true;
 };
 
 // Talks to ONE Raft group through its ClientServers: finds the leader,
@@ -76,8 +86,18 @@ public:
 
     std::uint64_t client_id() const { return client_id_; }
 
+    // Connections this client has opened so far (M3d: with persistent
+    // connections, about one per node it has talked to).
+    std::uint64_t connections_opened();
+
+    ~RaftGroupClient();
+
 private:
     Result SendWrite(const std::string& line);
+    // One request/response with the per-attempt timeout clipped to the
+    // overall deadline. Called with mu_ held.
+    std::optional<std::string> Ask(const Endpoint& target, const std::string& line,
+                                   std::chrono::steady_clock::time_point deadline);
 
     std::mutex mu_;
     std::vector<Endpoint> endpoints_;
@@ -85,6 +105,8 @@ private:
     std::uint64_t client_id_;
     std::uint64_t next_seq_ = 1;
     std::optional<Endpoint> leader_;  // last node that confirmed leadership
+    std::map<std::string, std::unique_ptr<net::LineConnection>> connections_;  // by "host:port"
+    std::uint64_t one_shot_connections_ = 0;
 };
 
 }  // namespace sharding

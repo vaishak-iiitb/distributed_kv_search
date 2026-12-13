@@ -1,0 +1,11 @@
+--- a/src/net/line_client.cpp	2026-12-13 23:25:32
++++ b/src/net/line_client.cpp	2026-12-13 23:25:32
+@@ -190,7 +190,7 @@
+         fd_ = -1;
+         // Only a reused connection that died before replying gets a second
+         // try; see the header for why sending the line again is safe.
+-        if (!reused || got_any) return std::nullopt;
++        return std::nullopt;  // MUTATION: never redials a reused connection
+     }
+     return std::nullopt;
+ }

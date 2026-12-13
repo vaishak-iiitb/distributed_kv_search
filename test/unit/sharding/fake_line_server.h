@@ -52,6 +52,12 @@ public:
 
     int port() const { return port_; }
 
+    // Connections accepted so far.
+    int connections() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return connections_;
+    }
+
     std::vector<std::string> received() const {
         std::lock_guard<std::mutex> lock(mu_);
         return received_;
@@ -64,13 +70,18 @@ private:
             if (::poll(&p, 1, 20) <= 0) continue;
             const int fd = ::accept(listen_fd_, nullptr, nullptr);
             if (fd < 0) continue;
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                ++connections_;
+            }
             conn_threads_.emplace_back([this, fd] { Serve(fd); });
         }
     }
 
+    // Answers every line on the connection in turn, as ClientServer does
+    // (Phase 5 M3d: clients keep connections open across requests).
     void Serve(int fd) {
         std::string buffer;
-        bool answered = false;
         while (!stop_) {
             pollfd p{fd, POLLIN, 0};
             if (::poll(&p, 1, 20) <= 0) continue;
@@ -78,19 +89,20 @@ private:
             const ssize_t n = ::read(fd, chunk, sizeof(chunk));
             if (n <= 0) break;  // client closed
             buffer.append(chunk, static_cast<std::size_t>(n));
-            const std::size_t nl = buffer.find('\n');
-            if (nl == std::string::npos || answered) continue;
-            const std::string line = buffer.substr(0, nl);
-            answered = true;
-            {
-                std::lock_guard<std::mutex> lock(mu_);
-                received_.push_back(line);
-            }
-            const auto response = handler_(line);
-            if (response.has_value()) {
-                const std::string out = *response + "\n";
-                ssize_t sent = ::send(fd, out.data(), out.size(), MSG_NOSIGNAL);
-                (void)sent;
+            std::size_t nl;
+            while ((nl = buffer.find('\n')) != std::string::npos) {
+                const std::string line = buffer.substr(0, nl);
+                buffer.erase(0, nl + 1);
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    received_.push_back(line);
+                }
+                const auto response = handler_(line);
+                if (response.has_value()) {
+                    const std::string out = *response + "\n";
+                    ssize_t sent = ::send(fd, out.data(), out.size(), MSG_NOSIGNAL);
+                    (void)sent;
+                }
             }
         }
         ::close(fd);
@@ -104,6 +116,7 @@ private:
     std::vector<std::thread> conn_threads_;
     mutable std::mutex mu_;
     std::vector<std::string> received_;
+    int connections_ = 0;
 };
 
 // A port nothing is listening on (bind, read the port, close).

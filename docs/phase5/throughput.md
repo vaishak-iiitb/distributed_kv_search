@@ -260,3 +260,81 @@ Other checks:
   batch one entry over `max_batch_entries`) and `propose-ignores-in-flight`
   (`propose()` sends to a peer that already has a request outstanding)
   are each killed 3 of 3 by `batching_test`.
+
+## M3d. Persistent client connections
+
+### The problem
+
+- `LineClient` opened one TCP connection per request. Every request paid
+  for a handshake and left a socket behind. Phase 3 changed the close to
+  RST to stop TIME_WAIT piling up ([phase3/line-client-linger.md](../phase3/line-client-linger.md)),
+  but it was still one new connection per request.
+- `ClientServer` served each connection on one of 4 pool threads for the
+  connection's whole life. So a client that kept a connection open held a
+  thread, and 4 such clients stopped the node from answering anyone. That
+  was STATUS limitation #5, known only from reading the code. Persistent
+  connections would have triggered it in normal use, so the server had to
+  change first.
+
+### What changed
+
+- **Server** (`ClientServer`): each connection gets its own thread, as
+  inbound Raft connections already do (Bug G). At most
+  `max_connections` are served (default 512, `SetMaxConnections`). A
+  connection accepted beyond that gets `ERROR busy` and is closed. Threads
+  of finished connections are joined on the next accept. `Stop()` shuts
+  every open connection down and joins its thread. The 4-thread pool and
+  the bench-only `KV_CLIENT_SERVER_THREADS` knob are gone; the
+  constructor's `thread_pool_size` argument is kept, unused, so callers
+  compile unchanged.
+- **Client** (`net::LineConnection`): a kept-open connection to one
+  address. It dials on first use and after any failure. If a reused
+  connection fails before any byte of the reply arrives (the server closed
+  it while it was idle, or restarted), it dials once more and sends the
+  line again. That is safe here: GET, LEADER and STATS only read, and a
+  write carries `(client_id, seq)`, so a second copy is dropped at apply
+  time. A failure on a fresh connection, or after part of a reply, is
+  returned as a failure, as before. After a timeout the connection is
+  closed, so a late reply can never be read as the answer to the next
+  request.
+- `RaftGroupClient` keeps one `LineConnection` per node address. Its mutex
+  already allows one operation at a time per client, so a connection is
+  never shared by two requests. `RaftGroupClientOptions::persistent_connections`
+  (default true) turns this off. `LineClient::RoundTrip` is unchanged.
+- `kv_bench`: `KV_BENCH_ONE_SHOT=1` turns persistent connections off, so
+  the M3d effect can be measured on its own. In `scripts/m2_experiments.sh`
+  the `oneshot` cells replace the `pool64` cells, which no longer mean
+  anything.
+
+### Tests
+
+- `client_server_idle_test` (new):
+  - 8 clients connect and send nothing; a PUT from a 9th must be answered
+    within 1 s. Built against b395f5b (before M3d), the 9th client got no
+    reply within 1 s in 3 of 3 runs. After M3d it is answered at once.
+  - one connection carries 100 PUT/GET pairs
+  - above `max_connections` a new connection gets `ERROR busy`, and a
+    closed connection frees its slot
+  - `Stop()` with 8 idle connections open returns at once
+  - 2,000 writes through `RaftGroupClient` against the real server: the
+    node accepts 1 connection with persistent connections and 2,000
+    without (its `client_connections` counter)
+- `test_line_client`: `LineConnection` reuses one connection for 200
+  requests; redials once when the server has closed an idle connection;
+  does not retry a fresh connection that fails.
+- `test_raft_group_client`: 50 writes use one connection; with
+  `persistent_connections = false`, one connection per write.
+- The test fake `FakeLineServer` answered only the first line on each
+  connection and ignored the rest, which assumed one connection per
+  request. `test_raft_group_client`, `test_metadata_client` and
+  `test_client_router` failed with persistent connections for that reason
+  alone. The fake now answers every line, as `ClientServer` does. No
+  check in those tests was changed.
+
+Checks: `ctest` 53 of 53, in the normal build and with ASan+UBSan.
+ThreadSanitizer: no reports on any of the 18 tests in
+`scripts/tsan_tests.txt` (`client_server_idle_test` added). Loops, 20 of
+20 each ([run-records.md](../run-records.md)): `client_server_idle_test`,
+`client_server_test`, `test_line_client`, `test_raft_group_client`,
+`test_metadata_client`, `shard_node_test`, `metadata_group_test`,
+`multi_shard_test`.

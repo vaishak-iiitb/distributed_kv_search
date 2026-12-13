@@ -6,7 +6,7 @@
 #
 # Example:
 #   scripts/profile_bench.sh build-release/prof/sharded-r50-32 sharded r50 32
-#   scripts/profile_bench.sh build-release/prof/h1 sharded r50 32 12 KV_CLIENT_SERVER_THREADS=64
+#   scripts/profile_bench.sh build-release/prof/h1 sharded r50 32 12 KV_BENCH_ONE_SHOT=1
 #
 # Writes into <out-dir>:
 #   bench.csv          the kv_bench row (same columns as docs/benchmarks.csv)

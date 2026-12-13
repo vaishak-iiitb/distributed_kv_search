@@ -98,3 +98,11 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 10:24 | eafd77c | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 42 | Darwin arm64 |
 | 2026-12-13 10:25 | eafd77c | uncommitted changes | `./timer_reset_test` | 20 | 20 | 0 | 0x20 | 48 | Darwin arm64 |
 | 2026-12-13 10:32 | eafd77c | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 413 | Darwin arm64 |
+| 2026-12-13 17:55 | b395f5b | uncommitted changes | `./client_server_idle_test` | 20 | 20 | 0 | 0x20 | 22 | Darwin arm64 |
+| 2026-12-13 17:55 | b395f5b | uncommitted changes | `./client_server_test` | 20 | 20 | 0 | 0x20 | 3 | Darwin arm64 |
+| 2026-12-13 17:55 | b395f5b | uncommitted changes | `./test_line_client` | 20 | 20 | 0 | 0x20 | 1 | Darwin arm64 |
+| 2026-12-13 17:56 | b395f5b | uncommitted changes | `./test_raft_group_client` | 20 | 20 | 0 | 0x20 | 32 | Darwin arm64 |
+| 2026-12-13 17:56 | b395f5b | uncommitted changes | `./test_metadata_client` | 20 | 20 | 0 | 0x20 | 33 | Darwin arm64 |
+| 2026-12-13 17:57 | b395f5b | uncommitted changes | `./shard_node_test` | 20 | 20 | 0 | 0x20 | 52 | Darwin arm64 |
+| 2026-12-13 17:58 | b395f5b | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 31 | Darwin arm64 |
+| 2026-12-13 18:04 | b395f5b | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 397 | Darwin arm64 |

@@ -7,6 +7,8 @@
 # "<config> <workload> t<threads> [knob]". The knobs each test one hypothesis:
 #   (none)                        baseline
 #   pool64 = KV_CLIENT_SERVER_THREADS=64   H1: the 4-thread client pool queues requests
+#            (removed in M3d: ClientServer now has a thread per connection)
+#   oneshot = KV_BENCH_ONE_SHOT=1          M3d: a new client connection per request, as before M3d
 #   nofsync = KV_UNSAFE_NO_FSYNC=1         H2/H7: fsync time, shared disk (benchmark-only ablation)
 # The CSV's rejected_per_write column tests H6 (reordered AppendEntries).
 # Cells are interleaved run by run. Rows go to build-release/m2-<stamp>.csv
@@ -38,7 +40,7 @@ while [ $run -le "$RUNS" ]; do
     for cfg in raft3 sharded; do
         for w in r0 r50; do
             one "$cfg $w t32" $cfg $w 32 KV_BENCH=1
-            one "$cfg $w t32 pool64" $cfg $w 32 KV_CLIENT_SERVER_THREADS=64
+            one "$cfg $w t32 oneshot" $cfg $w 32 KV_BENCH_ONE_SHOT=1
             one "$cfg $w t32 nofsync" $cfg $w 32 KV_UNSAFE_NO_FSYNC=1
         done
     done

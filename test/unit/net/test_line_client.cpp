@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cstdio>
 #include <string>
@@ -117,12 +118,93 @@ void test_reply_without_newline_then_close_is_a_failure() {
     CHECK(!reply.has_value());
 }
 
+// --- LineConnection (Phase 5, M3d) -------------------------------------------
+
+// Serves `connections` connections in turn; on each, answers every line
+// with "ECHO <line>" until the client goes, or until `per_connection`
+// lines have been answered, after which it closes that connection (as a
+// restarted or idle-closing server would).
+void EchoServer(int listen_fd, int connections, int per_connection, std::atomic<int>* accepted) {
+    for (int c = 0; c < connections; ++c) {
+        const int fd = ::accept(listen_fd, nullptr, nullptr);
+        if (fd < 0) return;
+        ++*accepted;
+        std::string line;
+        char ch;
+        int answered = 0;
+        while (answered < per_connection && ::read(fd, &ch, 1) == 1) {
+            if (ch != '\n') {
+                line.push_back(ch);
+                continue;
+            }
+            const std::string r = "ECHO " + line + "\n";
+            if (::write(fd, r.data(), r.size()) < 0) break;
+            line.clear();
+            ++answered;
+        }
+        ::close(fd);
+    }
+}
+
+void test_connection_is_reused_across_requests() {
+    const int lfd = Listen(45103);
+    CHECK(lfd >= 0);
+    if (lfd < 0) return;
+    std::atomic<int> accepted{0};
+    std::thread server([&] { EchoServer(lfd, 1, 1000, &accepted); });
+    int ok = 0;
+    {
+        net::LineConnection conn("127.0.0.1", 45103);
+        for (int i = 0; i < 200; ++i) {
+            const auto r = conn.RoundTrip("R" + std::to_string(i), 2000);
+            if (r && *r == "ECHO R" + std::to_string(i)) ++ok;
+        }
+        CHECK(conn.connects() == 1);
+    }  // closing the connection ends the server's loop
+    server.join();
+    ::close(lfd);
+    CHECK(ok == 200);
+    CHECK(accepted.load() == 1);
+}
+
+void test_redials_once_when_the_server_closed_an_idle_connection() {
+    const int lfd = Listen(45104);
+    CHECK(lfd >= 0);
+    if (lfd < 0) return;
+    std::atomic<int> accepted{0};
+    // Each connection gets one answer, then the server closes it.
+    std::thread server([&] { EchoServer(lfd, 3, 1, &accepted); });
+    net::LineConnection conn("127.0.0.1", 45104);
+    const auto a = conn.RoundTrip("A", 2000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the server has closed it now
+    const auto b = conn.RoundTrip("B", 2000);
+    const auto c = conn.RoundTrip("C", 2000);
+    CHECK(a && *a == "ECHO A");
+    CHECK(b && *b == "ECHO B");  // sent again on a fresh connection
+    CHECK(c && *c == "ECHO C");
+    CHECK(conn.connects() == 3);
+    conn.Close();
+    server.join();
+    ::close(lfd);
+}
+
+void test_no_retry_on_a_fresh_connection() {
+    // Nothing listens on this port: a fresh connection fails at once and is
+    // not retried in a loop.
+    net::LineConnection conn("127.0.0.1", 45105);
+    CHECK(!conn.RoundTrip("X", 500).has_value());
+    CHECK(conn.connects() == 0);
+}
+
 }  // namespace
 
 int main() {
     test_complete_exchange_ends_with_reset_not_time_wait();
     test_server_hanging_up_without_a_line_is_a_failure();
     test_reply_without_newline_then_close_is_a_failure();
+    test_connection_is_reused_across_requests();
+    test_redials_once_when_the_server_closed_an_idle_connection();
+    test_no_retry_on_a_fresh_connection();
     if (g_failures == 0) {
         std::printf("test_line_client: all checks passed\n");
         return 0;

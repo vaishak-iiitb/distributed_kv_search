@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <utility>
 
 namespace net {
 namespace {
@@ -97,6 +98,45 @@ bool SendAll(int fd, const std::string& data, Clock::time_point deadline) {
     return true;
 }
 
+// Reads one line from `fd`. `got_any` is set if any byte arrived.
+std::optional<std::string> ReadLine(int fd, Clock::time_point deadline, bool* got_any) {
+    std::string buffer;
+    char chunk[4096];
+    for (;;) {
+        const std::size_t newline = buffer.find('\n');
+        if (newline != std::string::npos) {
+            // The protocols are strictly one reply line per request line, so
+            // nothing follows the newline that belongs to a later exchange.
+            std::string line = buffer.substr(0, newline);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            return line;
+        }
+        if (!WaitReady(fd, POLLIN, deadline)) return std::nullopt;
+        const ssize_t n = ::recv(fd, chunk, sizeof(chunk), 0);
+        if (n > 0) {
+            *got_any = true;
+            buffer.append(chunk, static_cast<std::size_t>(n));
+        } else if (n == 0) {
+            return std::nullopt;  // peer closed before a complete line: not trustworthy
+        } else if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            continue;
+        } else {
+            return std::nullopt;
+        }
+    }
+}
+
+void CloseWithReset(int fd) {
+    // Close with RST instead of FIN so the socket does not sit in TIME_WAIT
+    // (docs/phase3/line-client-linger.md). Only for an idle connection:
+    // nothing unsent, nothing more to read.
+    linger lg{};
+    lg.l_onoff = 1;
+    lg.l_linger = 0;
+    ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+    ::close(fd);
+}
+
 }  // namespace
 
 std::optional<std::string> LineClient::RoundTrip(const std::string& host, int port,
@@ -108,43 +148,51 @@ std::optional<std::string> LineClient::RoundTrip(const std::string& host, int po
     if (fd < 0) return std::nullopt;
 
     std::optional<std::string> result;
-    if (SendAll(fd, request_line + "\n", deadline)) {
-        std::string buffer;
-        char chunk[4096];
-        for (;;) {
-            const std::size_t newline = buffer.find('\n');
-            if (newline != std::string::npos) {
-                std::string line = buffer.substr(0, newline);
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                result = std::move(line);
-                break;
-            }
-            if (!WaitReady(fd, POLLIN, deadline)) break;
-            const ssize_t n = ::recv(fd, chunk, sizeof(chunk), 0);
-            if (n > 0) {
-                buffer.append(chunk, static_cast<std::size_t>(n));
-            } else if (n == 0) {
-                break;  // peer closed before a complete line: not trustworthy
-            } else if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                continue;
-            } else {
-                break;
-            }
-        }
-    }
+    bool got_any = false;
+    if (SendAll(fd, request_line + "\n", deadline)) result = ReadLine(fd, deadline, &got_any);
     if (result) {
-        // The exchange is complete: nothing unsent, nothing more to read.
-        // Close with RST instead of FIN so this socket does not sit in
-        // TIME_WAIT for 30 s. One connection per request used to exhaust the
-        // ephemeral ports of a busy client (docs/phase3/line-client-linger.md).
-        // On a failed exchange the normal close is kept.
-        linger lg{};
-        lg.l_onoff = 1;
-        lg.l_linger = 0;
-        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+        // The exchange is complete. One connection per request used to
+        // exhaust the ephemeral ports of a busy client, hence the RST.
+        CloseWithReset(fd);
+    } else {
+        ::close(fd);  // on a failed exchange the normal close is kept
     }
-    ::close(fd);
     return result;
+}
+
+LineConnection::LineConnection(std::string host, int port) : host_(std::move(host)), port_(port) {}
+
+LineConnection::~LineConnection() { Close(); }
+
+void LineConnection::Close() {
+    if (fd_ >= 0) {
+        CloseWithReset(fd_);
+        fd_ = -1;
+    }
+}
+
+std::optional<std::string> LineConnection::RoundTrip(const std::string& request_line,
+                                                     int timeout_ms) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const bool reused = fd_ >= 0;
+        if (!reused) {
+            fd_ = ConnectWithDeadline(host_, port_, deadline);
+            if (fd_ < 0) return std::nullopt;
+            ++connects_;
+        }
+        bool got_any = false;
+        std::optional<std::string> result;
+        const bool sent = SendAll(fd_, request_line + "\n", deadline);
+        if (sent) result = ReadLine(fd_, deadline, &got_any);
+        if (result) return result;
+        ::close(fd_);
+        fd_ = -1;
+        // Only a reused connection that died before replying gets a second
+        // try; see the header for why sending the line again is safe.
+        if (!reused || got_any) return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 }  // namespace net

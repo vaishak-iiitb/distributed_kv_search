@@ -61,14 +61,6 @@ Endpoint NextEndpoint(const std::vector<Endpoint>& endpoints, const Endpoint& cu
     return endpoints.front();
 }
 
-// One request/response with the per-attempt timeout clipped to the budget.
-std::optional<std::string> Ask(const Endpoint& target, const std::string& line,
-                               int attempt_timeout_ms, Clock::time_point deadline) {
-    const int budget = std::min(attempt_timeout_ms, RemainingMs(deadline));
-    if (budget <= 0) return std::nullopt;
-    return net::LineClient::RoundTrip(target.host, target.port, line, budget);
-}
-
 // Parses "NOT_LEADER" / "NOT_LEADER host:port". Returns true and fills
 // `hint` only when a valid address follows.
 bool ParseRedirect(const std::string& response, Endpoint* hint) {
@@ -165,7 +157,7 @@ RaftGroupClient::Result RaftGroupClient::SendWrite(const std::string& line) {
     std::size_t consecutive_redirects = 0;
 
     while (RemainingMs(deadline) > 0) {
-        const auto response = Ask(target, line, options_.attempt_timeout_ms, deadline);
+        const auto response = Ask(target, line, deadline);
 
         if (!response.has_value()) {
             // Unreachable, or silent for the whole attempt timeout.
@@ -242,7 +234,7 @@ RaftGroupClient::Result RaftGroupClient::Get(const std::string& key) {
         // Always probe first, even for a cached leader: a deposed leader
         // that is still alive would happily answer GET from stale local
         // state. The probe narrows that window; it cannot close it (flag #2).
-        const auto probe = Ask(target, "LEADER", options_.attempt_timeout_ms, deadline);
+        const auto probe = Ask(target, "LEADER", deadline);
 
         if (!probe.has_value()) {
             last_detail = "no response from " + target.ToString();
@@ -272,7 +264,7 @@ RaftGroupClient::Result RaftGroupClient::Get(const std::string& key) {
         }
 
         leader_ = target;
-        const auto response = Ask(target, "GET " + key, options_.attempt_timeout_ms, deadline);
+        const auto response = Ask(target, "GET " + key, deadline);
         if (!response.has_value()) {
             last_detail = "leader " + target.ToString() + " went silent during GET";
             leader_.reset();
@@ -304,6 +296,31 @@ RaftGroupClient::Result RaftGroupClient::Get(const std::string& key) {
     }
 
     return {Status::kUnavailable, "", last_detail};
+}
+
+RaftGroupClient::~RaftGroupClient() = default;
+
+std::optional<std::string> RaftGroupClient::Ask(const Endpoint& target, const std::string& line,
+                                                Clock::time_point deadline) {
+    const int budget = std::min(options_.attempt_timeout_ms, RemainingMs(deadline));
+    if (budget <= 0) return std::nullopt;
+    if (!options_.persistent_connections) {
+        ++one_shot_connections_;
+        return net::LineClient::RoundTrip(target.host, target.port, line, budget);
+    }
+    auto& conn = connections_[target.ToString()];
+    if (!conn) conn = std::make_unique<net::LineConnection>(target.host, target.port);
+    return conn->RoundTrip(line, budget);
+}
+
+std::uint64_t RaftGroupClient::connections_opened() {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::uint64_t n = one_shot_connections_;
+    for (const auto& [address, conn] : connections_) {
+        (void)address;
+        n += static_cast<std::uint64_t>(conn->connects());
+    }
+    return n;
 }
 
 }  // namespace sharding

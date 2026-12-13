@@ -12,7 +12,6 @@
 #include <memory>
 
 #include "net/stoppable_accept.h"
-#include "net/thread_pool.h"
 #include "raft/raft_node.h"
 
 namespace raft {
@@ -30,6 +29,10 @@ public:
     // client-facing address — NOT its Raft-to-Raft address. Those are
     // two different port spaces; RaftNode's own peer map can't be
     // reused for this.
+    //
+    // `thread_pool_size` is no longer used (Phase 5, M3d): each connection
+    // has its own thread, up to max_connections(). It stays so existing
+    // callers compile unchanged.
     ClientServer(int port, RaftNode* node, std::map<NodeId, PeerAddress> client_peer_addresses,
                 Duration propose_timeout = Duration(2000), std::size_t thread_pool_size = 4);
     ~ClientServer();
@@ -48,6 +51,16 @@ public:
     // Safe to call at any time, including while serving.
     using KeyGuard = std::function<std::string(const std::string& key)>;
     void SetKeyGuard(KeyGuard guard);
+
+    // Phase 5 (M3d). Each open connection is served by its own thread, so a
+    // client may keep a connection open between requests without holding up
+    // anyone else. (Before, 4 pool threads each served one connection for
+    // its whole life: 4 idle connections stopped the node from answering.)
+    // A connection accepted while max_connections are already open gets
+    // "ERROR busy" and is closed. Set before Start().
+    static constexpr std::size_t kDefaultMaxConnections = 512;
+    void SetMaxConnections(std::size_t n) { max_connections_ = n; }
+    std::size_t max_connections() const { return max_connections_; }
 
 private:
     void AcceptLoop();
@@ -75,12 +88,18 @@ private:
     std::mutex inbound_mutex_;
     std::vector<int> inbound_fds_;
 
+    // One thread per connection (M3d). Touched only by the accept thread,
+    // and by Stop() after it has joined the accept thread.
+    struct Connection {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<Connection> connections_;
+    void JoinFinishedConnections();
+    std::size_t max_connections_ = kDefaultMaxConnections;
+
     std::mutex guard_mutex_;
     std::shared_ptr<const KeyGuard> key_guard_;  // null = admit everything
-
-    // Declared last so it is destroyed first — see design notes §3.2
-    // (reusing the exact lesson from Step 8a's RaftTransport).
-    ThreadPool pool_;
 };
 
 }  // namespace raft

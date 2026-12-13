@@ -90,6 +90,30 @@ void test_parse_endpoint() {
 
 // ------------------------------------------------------------ RaftGroupClient
 
+// Phase 5 (M3d): a client keeps one connection per node and reuses it.
+void test_requests_reuse_one_connection() {
+    FakeLineServer server([](const std::string&) -> std::optional<std::string> { return "OK"; });
+    RaftGroupClient client({Local(server.port())}, FastOptions(43));
+    for (int i = 0; i < 50; ++i) {
+        CHECK(client.Put("k" + std::to_string(i), "v").status == RaftGroupClient::Status::kOk);
+    }
+    CHECK(server.received().size() == 50);
+    CHECK(server.connections() == 1);
+    CHECK(client.connections_opened() == 1);
+}
+
+void test_one_shot_option_opens_a_connection_per_request() {
+    FakeLineServer server([](const std::string&) -> std::optional<std::string> { return "OK"; });
+    RaftGroupClientOptions o = FastOptions(44);
+    o.persistent_connections = false;
+    RaftGroupClient client({Local(server.port())}, o);
+    for (int i = 0; i < 5; ++i) {
+        CHECK(client.Put("k" + std::to_string(i), "v").status == RaftGroupClient::Status::kOk);
+    }
+    CHECK(client.connections_opened() == 5);
+    CHECK(server.connections() == 5);
+}
+
 void test_put_delete_wire_format_and_sequence_numbers() {
     FakeLineServer server([](const std::string&) -> std::optional<std::string> { return "OK"; });
     RaftGroupClient client({Local(server.port())}, FastOptions(42));
@@ -273,6 +297,8 @@ int main() {
     test_line_client_silent_server_times_out_on_time();
     test_line_client_rejects_unparseable_host();
     test_parse_endpoint();
+    test_requests_reuse_one_connection();
+    test_one_shot_option_opens_a_connection_per_request();
     test_put_delete_wire_format_and_sequence_numbers();
     test_redirect_is_followed_even_to_unconfigured_address();
     test_timeout_is_retried_with_identical_line();
