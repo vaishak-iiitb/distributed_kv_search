@@ -26,7 +26,7 @@
 // One CSV row per run (header written if the file is new):
 //   commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,
 //   keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,
-//   fsyncs_per_write,appends_per_write,entries_per_append
+//   fsyncs_per_write,appends_per_write,entries_per_append,rejected_per_write
 // The last three (Phase 5, M3a) come from the nodes' STATS counters over the
 // measured window, summed over every node on the write path (all replicas),
 // divided by the writes proposed. Empty when there were no writes.
@@ -545,6 +545,7 @@ int main(int argc, char** argv) {
     const double fsyncs_per_write = proposals > 0 ? delta("fsyncs") / proposals : -1;
     const double appends_per_write = proposals > 0 ? delta("append_entries_sent") / proposals : -1;
     const double entries_per_append = nonempty_appends > 0 ? delta("entries_sent") / nonempty_appends : -1;
+    const double rejected_per_write = proposals > 0 ? delta("append_entries_rejected") / proposals : -1;
 
     std::vector<std::uint32_t> all;
     long errs = 0;
@@ -565,7 +566,7 @@ int main(int argc, char** argv) {
     if (new_file) {
         csv << "commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,keys,value_size,seed,run,"
                "ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,"
-               "fsyncs_per_write,appends_per_write,entries_per_append\n";
+               "fsyncs_per_write,appends_per_write,entries_per_append,rejected_per_write\n";
     }
 #ifdef NDEBUG
     const char* build = "release";
@@ -580,7 +581,7 @@ int main(int argc, char** argv) {
         << all.size() << "," << errs << "," << static_cast<long>(ops_per_sec) << "," << pct(0.50) << ","
         << pct(0.95) << "," << pct(0.99) << "," << pct(0.999) << "," << (all.empty() ? 0 : all.back()) << ","
         << fsync_mode << "," << Fixed(fsyncs_per_write) << "," << Fixed(appends_per_write) << ","
-        << Fixed(entries_per_append) << "\n";
+        << Fixed(entries_per_append) << "," << Fixed(rejected_per_write) << "\n";
     std::printf("%s %s %s run %d: %.0f ops/s, p50 %u us, p99 %u us, p99.9 %u us, %ld errors\n", o.config.c_str(),
                 o.workload.c_str(), o.dist.c_str(), o.run, ops_per_sec, pct(0.50), pct(0.99), pct(0.999), errs);
     backend.reset();

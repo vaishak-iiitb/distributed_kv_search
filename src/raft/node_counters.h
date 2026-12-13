@@ -20,6 +20,7 @@ struct NodeCounters {
     std::atomic<std::uint64_t> append_entries_sent{0};    // AppendEntries requests sent, heartbeats included
     std::atomic<std::uint64_t> append_entries_empty{0};   // ...of which carried no entries
     std::atomic<std::uint64_t> entries_sent{0};    // log entries carried by those requests
+    std::atomic<std::uint64_t> append_entries_rejected{0};  // failed AppendEntries replies received (log mismatch)
     std::atomic<std::uint64_t> read_rounds{0};     // ReadIndex rounds broadcast
     std::atomic<std::uint64_t> client_requests{0}; // lines handled by ClientServer
     std::atomic<std::uint64_t> client_connections{0};  // connections accepted by ClientServer
@@ -37,6 +38,7 @@ struct NodeCounters {
                " log_writes=" + v(log_writes) + " proposals=" + v(proposals) +
                " entries_applied=" + v(entries_applied) + " append_entries_sent=" + v(append_entries_sent) +
                " append_entries_empty=" + v(append_entries_empty) + " entries_sent=" + v(entries_sent) +
+               " append_entries_rejected=" + v(append_entries_rejected) +
                " read_rounds=" + v(read_rounds) + " client_requests=" + v(client_requests) +
                " client_connections=" + v(client_connections);
     }
