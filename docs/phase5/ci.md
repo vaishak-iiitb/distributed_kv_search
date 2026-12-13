@@ -75,7 +75,16 @@ test (a client that tries a follower first still succeeds) is unchanged.
 The same applies to anyone running the tests on a Linux machine: set the
 range first, or expect an occasional bind failure.
 
-## Runs after the port-range change
+## CI runs so far
 
-| Run | Commit | Result |
-| --- | --- | --- |
+Generated with `scripts/ci_runs.sh` (newest first). Runs 49083286479 and
+49083865802 are the two failures explained above. 49082555007 is the TSan
+bind failure. 49082291503 is the cancelled `macos-14` job.
+
+| Run | Commit | Branch | Result | Jobs |
+| --- | --- | --- | --- | --- |
+| 49086602979 | df17be4 | phase5-ci | success | linux-tsan success, macos success, linux-gcc success, linux-asan-ubsan success |
+| 49083865802 | 28a0811 | phase5-ci | failure | linux-tsan success, linux-gcc failure, macos success, linux-asan-ubsan success |
+| 49083286479 | 11f41be | phase5-ci | failure | linux-tsan success, macos success, linux-asan-ubsan failure, linux-gcc success |
+| 49082555007 | 0e667dd | phase5-ci | failure | linux-asan-ubsan success, linux-gcc success, macos success, linux-tsan failure |
+| 49082291503 | a822c69 | phase5-ci | cancelled | linux-tsan success, macos cancelled, linux-gcc success, linux-asan-ubsan success |
