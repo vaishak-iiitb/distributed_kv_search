@@ -149,3 +149,110 @@ The other checks in `group_commit_test` hold in both groups. All 1,600
 writes commit. Every write reaches every node. After all nodes restart,
 the writes are still readable through `GetFromLeader`, so deferring the
 fsync lost nothing that had been acknowledged.
+
+## M3c. Ordered, batched AppendEntries
+
+### The problem (M2)
+
+M2 found what limits a replicated write ([sharding-scaling.md](sharding-scaling.md)).
+It was not CPU, the client or fsync. It was the leader's AppendEntries
+reaching followers out of order:
+
+- `RaftTransport::Send` queued each message as a task on a shared
+  4-thread pool. Which task took the outbound lock first was up to the
+  scheduler, so two messages to the same peer could go out in either
+  order. `raft_transport_test` sends 2,000 messages to one peer: on the
+  old transport, 282, 322 and 323 of them (3 runs) arrived after a later
+  one.
+- Every `propose()` broadcast its own one-entry AppendEntries. Every ack
+  that advanced `match_index` sent the entry at `next_index` again. So
+  each follower got about two one-entry requests per entry, often out of
+  order. It rejected the ones whose `prev_log_index` it did not have yet,
+  and the leader backed off and re-sent.
+
+### What changed
+
+1. **One FIFO queue per peer** (`RaftTransport`). Each peer has a queue of
+   encoded frames and one sender thread. The thread dials the peer, then
+   writes everything queued in one `write()`. `Send()` encodes the message,
+   queues it and returns. The shared pool and the global outbound lock are
+   gone. A queue to a peer that is down holds at most 4,096 frames, and
+   when it is full the oldest is dropped. Raft tolerates lost messages; an
+   unbounded queue it does not.
+2. **Sends happen under the node mutex** (`RaftNode`). Messages are queued
+   in the order the log changed. That is the order the peer will receive
+   them, because each queue is FIFO and TCP keeps order.
+3. **Batching, one request in flight per peer** (pure core,
+   `state_machine.cpp`).
+   - `build_append_entries(state, next)` carries entries
+     `[next, ...]`, up to `max_batch_entries` (64) and `max_batch_bytes`
+     (1 MiB of commands). It always carries at least one entry if any
+     are left.
+   - A peer is in `RaftState::in_flight` from when a request with entries
+     is sent to it until a reply that answers that request: a failure, or
+     a success that advances `match_index`.
+   - `propose()` sends only to peers with nothing in flight. Entries
+     proposed meanwhile go out together when the outstanding request is
+     answered.
+   - A lost request or reply leaves the peer in `in_flight`. The next
+     heartbeat, which RaftNode now builds with the same
+     `build_append_entries`, carries a batch, and its reply resumes
+     sending.
+   - Right after an election the leader does not know every peer yet,
+     because `next_index` is filled in from each peer's first reply.
+     Until it does, `propose()` broadcasts the one new entry as before.
+
+Two existing tests asserted the old behaviour and were changed:
+
+- `ack_resend_test`: an advancing ack now sends every entry from
+  `next_index` (3 in the test), not one. A second case with
+  `max_batch_entries = 1` keeps the old one-entry check.
+- `backtrack_test`: in the "far-behind follower" case, the request to
+  node 2 is dropped, so node 2 stays in flight and the next proposal
+  sends it nothing. The test now delivers one heartbeat, as RaftNode
+  would, after checking that node 2 is stuck in flight. Its final check
+  (node 2's log equals the leader's) is unchanged.
+
+New tests:
+
+- `batching_test`, on the pure core:
+  - the batch caps: exactly at the entry cap, one byte short of the byte
+    cap, and a single entry over the byte cap that still goes alone
+  - a proposal while a request is in flight sends nothing
+  - one answer sends everything proposed meanwhile
+  - a stale ack does not clear `in_flight`
+  - a new leader starts with nothing in flight
+  - 200 random 5-node runs with reordering, dropped messages, random
+    batch caps (1-8) and heartbeats; every one ends with all logs equal
+    and everything committed
+- `raft_transport_test`: `test_sends_to_one_peer_arrive_in_send_order`.
+
+### Results
+
+`group_commit_test`, 3-node group, 16 threads × 100 writes, 2 ms fsync.
+The leader's counters for the measured writes:
+
+| | M3b (eafd77c), 1 run | M3c, 5 runs |
+| --- | --- | --- |
+| AppendEntries rejected | 3,212 | 0 |
+| AppendEntries sent | 9,858 | 419–567 |
+| entries per AppendEntries | 1.00 | 10.2–12.8 |
+| leader fsyncs per proposal | 0.99 | 0.13–0.17 |
+| whole test (both cases, wall clock) | about 7 s | 2.5–2.8 s |
+
+The test's 3-node case now also checks `fsyncs * 2 < proposals`. On the
+M3b build that check fails (0.99). The extra entries sent beyond one copy
+per follower come from heartbeats: while a batch is in flight, a heartbeat
+carries a batch from the same `next_index`.
+
+Loops, 20 of 20 each ([run-records.md](../run-records.md)):
+`raft_transport_test`, `batching_test`, `group_commit_test`,
+`raft_node_cluster_test`, `read_after_failover_test`, `read_barrier_test`,
+`deposed_leader_read_test`, `linearizability_cluster_test`,
+`metadata_group_test`, `timer_reset_test` and `multi_shard_test`.
+
+Other checks:
+
+- `ctest`: 52 of 52, in the normal build and in an ASan+UBSan build.
+- ThreadSanitizer: `scripts/run_tsan_tests.sh` reports nothing on any of
+  its 17 tests.

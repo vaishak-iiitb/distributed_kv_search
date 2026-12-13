@@ -172,12 +172,8 @@ AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
 
     const auto it = state.next_index.find(peer);
     if (it != state.next_index.end()) {
-        const LogIndex next = it->second;
-        req.prev_log_index = next - 1;
-        req.prev_log_term = state.log.term_at(next - 1);
-        if (next <= state.log.last_index()) {
-            req.entries = {*state.log.at(next)};
-        }
+        // M3c: a batch from next_index, the same one the core would send.
+        req = build_append_entries(state, it->second);
     } else {
         req.prev_log_index = state.log.last_index();
         req.prev_log_term = state.log.last_term();
@@ -198,7 +194,6 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
     HandleResult result;
     HandleResult noop_to_send;
     std::vector<std::pair<NodeId, AppendEntriesRequest>> read_round_to_send;
-    bool ok = false;
     {
         std::lock_guard<std::mutex> lock(node_mutex_);
         const auto durable = node_.Handle(from, event, cluster_size_);
@@ -229,10 +224,9 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
             }
         }
         result = durable.result;
-        ok = true;
         state_changed_cv_.notify_all();  // Step 9c — see design notes §3.2
-    }
-    if (ok) {
+        // M3c: sent under node_mutex_, so messages to a peer are queued in
+        // the order the log changed, and the per-peer FIFO keeps that order.
         DispatchAndSend(result);
         DispatchAndSend(noop_to_send);
         for (const auto& [peer_id, req] : read_round_to_send) SendTo(peer_id, req);
@@ -297,16 +291,12 @@ void RaftNode::DrivingLoop() {
             } else if (election_timer_.has_expired(now)) {
                 maybe_election_timeout = true;
             }
-        }
-
-        for (const auto& [peer_id, req] : heartbeats) {
-            SendTo(peer_id, req);
+            for (const auto& [peer_id, req] : heartbeats) SendTo(peer_id, req);  // M3c: in order
         }
 
         if (maybe_election_timeout) {
             HandleResult result;
             HandleResult noop_to_send;
-            bool ok = false;
             {
                 std::lock_guard<std::mutex> lock(node_mutex_);
                 if (node_.state().role != Role::kLeader && election_timer_.has_expired(now)) {
@@ -323,14 +313,11 @@ void RaftNode::DrivingLoop() {
                             noop_to_send = AppendLeaderNoopLocked();
                         }
                         result = durable.result;
-                        ok = true;
                         state_changed_cv_.notify_all();  // Step 9c
+                        DispatchAndSend(result);  // M3c: under node_mutex_
+                        DispatchAndSend(noop_to_send);
                     }
                 }
-            }
-            if (ok) {
-                DispatchAndSend(result);
-                DispatchAndSend(noop_to_send);
             }
         }
     }
@@ -351,8 +338,8 @@ PersistentRaftNode::DurableProposeResult RaftNode::ProposePut(ClientId client_id
             should_send = true;
         }
         state_changed_cv_.notify_all();
+        if (should_send) DispatchAndSend(to_send);  // M3c: under node_mutex_
     }
-    if (should_send) DispatchAndSend(to_send);
     return durable;
 }
 
@@ -370,8 +357,8 @@ PersistentRaftNode::DurableProposeResult RaftNode::ProposeDelete(ClientId client
             should_send = true;
         }
         state_changed_cv_.notify_all();
+        if (should_send) DispatchAndSend(to_send);  // M3c: under node_mutex_
     }
-    if (should_send) DispatchAndSend(to_send);
     return durable;
 }
 
@@ -423,10 +410,11 @@ RaftNode::ProposeWaitResult RaftNode::ProposeDeferredAndWait(
         proposed_term = node_.state().current_term;
         proposed_index = durable.result.index;
         state_changed_cv_.notify_all();
+        // Followers get the entry before our own fsync has finished (Raft
+        // thesis §10.2.1); the commit rule counts our copy only once it is
+        // durable. Sent under node_mutex_ (M3c): in log order.
+        DispatchAndSend(durable.result.to_send);
     }
-    // Followers get the entry before our own fsync has finished (Raft thesis
-    // §10.2.1); the commit rule counts our copy only once it is durable.
-    DispatchAndSend(durable.result.to_send);
 
     if (node_.SyncLog()) {
         HandleResult committed;
@@ -434,8 +422,8 @@ RaftNode::ProposeWaitResult RaftNode::ProposeDeferredAndWait(
             std::lock_guard<std::mutex> lock(node_mutex_);
             committed = node_.OnLogDurable(cluster_size_);
             state_changed_cv_.notify_all();
+            DispatchAndSend(committed);
         }
-        DispatchAndSend(committed);
     } else {
         // Our copy is not durable, so we never count it; the entry can still
         // commit on the followers' acks alone.
@@ -503,9 +491,7 @@ RaftNode::ReadResult RaftNode::GetFromLeader(const std::string& key, Duration ti
     const std::uint64_t target_round = read_rounds_.RequestRound();
     if (read_rounds_.ShouldBroadcast(cluster_size_, /*force=*/false)) {
         const auto to_send = StartReadRoundLocked();
-        lock.unlock();
-        for (const auto& [peer_id, req] : to_send) SendTo(peer_id, req);
-        lock.lock();
+        for (const auto& [peer_id, req] : to_send) SendTo(peer_id, req);  // M3c: under node_mutex_
     }
     // Otherwise a round is in flight; this read rides on the next one, sent
     // when that one is confirmed (OnMessage) or by the heartbeat tick.

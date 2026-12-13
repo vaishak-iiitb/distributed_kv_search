@@ -132,11 +132,25 @@ void test_far_behind_follower_catches_up() {
     }
     CHECK(cluster.node(2).log.last_index() < cluster.node(leader).log.last_index());
 
-    // One more propose, fully delivered this time — node 2's own
-    // rejection-driven backtrack should now catch it all the way up,
-    // without any further drops.
+    // One more propose, fully delivered this time.
     cluster.propose(leader, "cmd_final");
-    // Drain generously — catch-up takes one round trip per missing entry.
+    // Phase 5 (M3c): the leader keeps one request with entries outstanding
+    // per peer. The one to node 2 was dropped above, so node 2 is still
+    // waiting for an answer and this propose sends it nothing; before M3c
+    // every propose was broadcast to every peer. A lost request is
+    // recovered by the next heartbeat, which RaftNode sends every
+    // heartbeat_interval with a batch from next_index. FakeCluster has no
+    // timer, so deliver that heartbeat here, built as RaftNode builds it.
+    CHECK(cluster.node(leader).in_flight.count(2) == 1);
+    cluster.drain_random(200);
+    const raft::LogIndex next_for_2 = cluster.node(leader).next_index.count(2)
+                                          ? cluster.node(leader).next_index.at(2)
+                                          : cluster.node(leader).log.last_index() + 1;
+    cluster.inject(2, leader,
+                   raft::Received<raft::AppendEntriesRequest>{
+                       raft::build_append_entries(cluster.node(leader), next_for_2)});
+    // From here node 2's own rejection-driven backtrack catches it up,
+    // without any further drops or heartbeats.
     cluster.drain_random(200);
 
     CHECK(raft::logs_equal(cluster.node(leader), cluster.node(2)));

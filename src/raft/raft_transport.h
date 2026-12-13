@@ -1,7 +1,9 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -11,7 +13,6 @@
 #include <vector>
 
 #include "net/stoppable_accept.h"
-#include "net/thread_pool.h"
 #include "raft/rpc.h"
 
 namespace raft {
@@ -34,6 +35,8 @@ public:
     using MessageHandler = std::function<void(NodeId from, const Message& message)>;
 
     // `peers` must list every OTHER node in the cluster (not self).
+    // `thread_pool_size` is no longer used (Phase 5, M3c: one sender thread
+    // per peer); it stays so existing callers compile unchanged.
     RaftTransport(NodeId self_id, int listen_port, std::map<NodeId, PeerAddress> peers,
                  MessageHandler on_message, std::size_t thread_pool_size = 4);
     ~RaftTransport();
@@ -50,19 +53,37 @@ public:
     // Safe to call more than once. The destructor calls this too.
     void Stop();
 
-    // Best-effort, asynchronous send: encodes `message` and dispatches
-    // the actual I/O to a pool thread, returning immediately. `to` must
-    // be a real peer id from the `peers` map, never kBroadcast — see
-    // design notes §3.2 for why that expansion happens one layer up.
-    // Silently drops the message if the peer is unreachable (design
-    // notes §2.4).
+    // Best-effort, asynchronous send: encodes `message`, queues it for
+    // `to`'s sender thread and returns immediately. `to` must be a real
+    // peer id from the `peers` map, never kBroadcast — see design notes
+    // §3.2 for why that expansion happens one layer up. Silently drops the
+    // message if the peer is unreachable (design notes §2.4), or if more
+    // than kMaxQueuedFrames are already waiting for it.
+    //
+    // Phase 5 (M3c): messages to one peer are written in the order Send()
+    // was called for them, so (TCP being ordered) they arrive in that order.
     void Send(NodeId to, const Message& message);
+
+    // A peer that is down must not make the queue grow without bound.
+    static constexpr std::size_t kMaxQueuedFrames = 4096;
 
 private:
     void AcceptLoop();
     void HandleInboundConnection(int fd);
-    // Caller must already hold outbound_mutex_ — see design notes §3.5.
-    bool ConnectLocked(NodeId to);
+    // One per peer, created in the constructor and never added or removed,
+    // so peers_out_ itself needs no lock. Each has its own sender thread,
+    // which alone dials and writes the peer's outbound socket.
+    struct Outbound {
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::deque<std::string> frames;  // encoded, in Send() order
+        bool stopping = false;
+        int fd = -1;  // written only by the sender thread, under mutex
+        std::thread thread;
+    };
+    void SenderLoop(NodeId to, Outbound& out);
+    // Dials `to` and sends the handshake. -1 if that fails.
+    int Connect(NodeId to) const;
 
     NodeId self_id_;
     int listen_port_;
@@ -76,8 +97,7 @@ private:
     std::atomic<bool> running_{false};
     std::thread accept_thread_;
 
-    std::mutex outbound_mutex_;
-    std::map<NodeId, int> outbound_fds_;  // peer -> connected socket, lazily opened
+    std::map<NodeId, std::unique_ptr<Outbound>> peers_out_;
 
     std::mutex inbound_mutex_;
     std::vector<int> inbound_fds_;  // every currently-accepted connection — see design notes §3.4
@@ -93,14 +113,6 @@ private:
     std::vector<InboundReader> readers_;
     void JoinFinishedReaders();
 
-    // Runs Send() tasks only. Declared LAST so it is destroyed FIRST (member destruction runs in
-    // reverse declaration order). This guarantees every queued/in-flight
-    // Send() task has fully finished — including releasing its lock on
-    // outbound_mutex_ — before outbound_mutex_ (or anything else above)
-    // is destroyed. See design notes §3.5; declaring this any earlier
-    // risks a worker thread locking an already-destroyed mutex during
-    // teardown.
-    ThreadPool pool_;
 };
 
 }  // namespace raft

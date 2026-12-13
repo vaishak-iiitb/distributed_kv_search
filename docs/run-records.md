@@ -87,3 +87,14 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./single_node_test` | 20 | 20 | 0 | 0x20 | 6 | Darwin arm64 |
 | 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./persistent_node_test` | 20 | 20 | 0 | 0x20 | 0 | Darwin arm64 |
 | 2026-12-13 09:52 | cddfc0e | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 385 | Darwin arm64 |
+| 2026-12-13 10:09 | eafd77c | uncommitted changes | `./raft_transport_test` | 20 | 20 | 0 | 0x20 | 10 | Darwin arm64 |
+| 2026-12-13 10:09 | eafd77c | uncommitted changes | `./batching_test` | 20 | 20 | 0 | 0x20 | 2 | Darwin arm64 |
+| 2026-12-13 10:10 | eafd77c | uncommitted changes | `./group_commit_test` | 20 | 20 | 0 | 0x20 | 57 | Darwin arm64 |
+| 2026-12-13 10:11 | eafd77c | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 34 | Darwin arm64 |
+| 2026-12-13 10:13 | eafd77c | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 124 | Darwin arm64 |
+| 2026-12-13 10:17 | eafd77c | uncommitted changes | `./read_barrier_test` | 20 | 20 | 0 | 0x20 | 282 | Darwin arm64 |
+| 2026-12-13 10:20 | eafd77c | uncommitted changes | `./deposed_leader_read_test` | 20 | 20 | 0 | 0x20 | 181 | Darwin arm64 |
+| 2026-12-13 10:23 | eafd77c | uncommitted changes | `./linearizability_cluster_test` | 20 | 20 | 0 | 0x20 | 177 | Darwin arm64 |
+| 2026-12-13 10:24 | eafd77c | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 42 | Darwin arm64 |
+| 2026-12-13 10:25 | eafd77c | uncommitted changes | `./timer_reset_test` | 20 | 20 | 0 | 0x20 | 48 | Darwin arm64 |
+| 2026-12-13 10:32 | eafd77c | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 413 | Darwin arm64 |

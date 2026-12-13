@@ -12,12 +12,12 @@
 //      and the node did fewer than half as many fsyncs as proposals (before
 //      M3b: one per proposal). Nothing else paces the proposals here, so
 //      this isolates the sharing itself.
-//   2. 3-node group, same load: all commit, and the leader did at most one
-//      fsync per proposal. The ratio is printed. It stays near 1.0 for now:
-//      every proposal sends its own one-entry AppendEntries, and followers,
-//      which fsync each one before acking, pace commits to about one
-//      proposal per follower fsync, so the leader's fsyncs rarely overlap
-//      (docs/phase5/throughput.md, M3b; batching is M3c).
+//   2. 3-node group, same load: all commit, and the leader also did fewer
+//      than half as many fsyncs as proposals. Before M3c this was 0.99:
+//      every proposal sent its own one-entry AppendEntries, followers
+//      fsync'd each one before acking, and commits came one per follower
+//      fsync, so the leader's fsyncs hardly overlapped. With batching
+//      (M3c) followers take many entries per fsync (docs/phase5/throughput.md).
 //   3. Every write is on every node, and still there after all nodes
 //      restart (nothing acknowledged was lost by deferring the fsync).
 
@@ -119,7 +119,7 @@ void StartAll(std::vector<std::unique_ptr<raft::RaftNode>>& nodes) {
     }
 }
 
-void run_concurrent_proposals(bool expect_shared_fsyncs) {
+void run_concurrent_proposals() {
     RemoveAll();
     std::vector<std::unique_ptr<raft::RaftNode>> nodes;
     StartAll(nodes);
@@ -130,6 +130,9 @@ void run_concurrent_proposals(bool expect_shared_fsyncs) {
 
     const auto fsyncs_before = L.Counters().fsyncs.load();
     const auto proposals_before = L.Counters().proposals.load();
+    const auto rejected_before = L.Counters().append_entries_rejected.load();
+    const auto sent_before = L.Counters().append_entries_sent.load();
+    const auto entries_before = L.Counters().entries_sent.load();
 
     std::atomic<int> committed{0};
     std::vector<std::thread> threads;
@@ -146,17 +149,17 @@ void run_concurrent_proposals(bool expect_shared_fsyncs) {
 
     const auto fsyncs = L.Counters().fsyncs.load() - fsyncs_before;
     const auto proposals = L.Counters().proposals.load() - proposals_before;
-    std::printf("committed %d of %d; leader proposals %llu, leader fsyncs %llu (%.2f per proposal)\n",
+    std::printf("committed %d of %d; leader proposals %llu, leader fsyncs %llu (%.2f per proposal); "
+                "AppendEntries rejected %llu, sent %llu with %llu entries\n",
                 committed.load(), kThreads * kPerThread, static_cast<unsigned long long>(proposals),
                 static_cast<unsigned long long>(fsyncs),
-                proposals ? static_cast<double>(fsyncs) / static_cast<double>(proposals) : 0.0);
+                proposals ? static_cast<double>(fsyncs) / static_cast<double>(proposals) : 0.0,
+                static_cast<unsigned long long>(L.Counters().append_entries_rejected.load() - rejected_before),
+                static_cast<unsigned long long>(L.Counters().append_entries_sent.load() - sent_before),
+                static_cast<unsigned long long>(L.Counters().entries_sent.load() - entries_before));
     CHECK(committed.load() == kThreads * kPerThread);
     CHECK(proposals >= static_cast<std::uint64_t>(kThreads * kPerThread));
-    if (expect_shared_fsyncs) {
-        CHECK(fsyncs * 2 < proposals);
-    } else {
-        CHECK(fsyncs <= proposals);
-    }
+    CHECK(fsyncs * 2 < proposals);
 
     // Every write on every node. Followers learn of commits from the
     // leader's next AppendEntries, so wait for ALL keys, not one: the last
@@ -202,13 +205,13 @@ void run_concurrent_proposals(bool expect_shared_fsyncs) {
 void test_single_node_shares_fsyncs() {
     kNodes = 1;
     kBasePort = 46303;
-    run_concurrent_proposals(/*expect_shared_fsyncs=*/true);
+    run_concurrent_proposals();
 }
 
-void test_three_nodes_commit_everything() {
+void test_three_nodes_share_fsyncs() {
     kNodes = 3;
     kBasePort = 46300;
-    run_concurrent_proposals(/*expect_shared_fsyncs=*/false);
+    run_concurrent_proposals();
 }
 
 }  // namespace
@@ -220,7 +223,7 @@ int main() {
     // Must be set before the first fsync: persistence.cpp reads it once.
     ::setenv("KV_TEST_FSYNC_DELAY_US", "2000", 1);
     test_single_node_shares_fsyncs();
-    test_three_nodes_commit_everything();
+    test_three_nodes_share_fsyncs();
     if (g_failures == 0) {
         std::printf("group_commit_test: all checks passed\n");
         return 0;

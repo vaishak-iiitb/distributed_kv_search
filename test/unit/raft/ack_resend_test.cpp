@@ -90,9 +90,11 @@ void test_duplicate_success_ack_sends_nothing() {
     CHECK(AppendsTo(r, 1).empty());
 }
 
-void test_advancing_ack_sends_the_next_entry() {
-    // A follower catching up one entry at a time (after a rejection) must
-    // keep being fed: an ack that advances match sends the entry at next.
+void test_advancing_ack_sends_the_next_entries() {
+    // A follower catching up (after a rejection) must keep being fed: an ack
+    // that advances match sends from next. Since M3c that is one request
+    // with every entry from next to the end (here 4, 5 and 6), up to the
+    // batch caps.
     RaftState s = MakeLeader(6);
     s.next_index[1] = 3;
     s.match_index[1] = 2;
@@ -101,6 +103,23 @@ void test_advancing_ack_sends_the_next_entry() {
     const HandleResult r = handle(s, 1, Ack(true, 3), kCluster3);
     CHECK(s.match_index[1] == 3);
     CHECK(s.next_index[1] == 4);
+    const auto sent = AppendsTo(r, 1);
+    CHECK(sent.size() == 1);
+    if (sent.size() == 1) {
+        CHECK(sent[0].first == 3);   // prev_log_index
+        CHECK(sent[0].second == 3);  // entries 4, 5, 6
+    }
+}
+
+void test_advancing_ack_with_batch_of_one_sends_the_next_entry() {
+    // The pre-M3c behaviour, with the batch cap at one entry.
+    RaftState s = MakeLeader(6);
+    s.max_batch_entries = 1;
+    s.next_index[1] = 3;
+    s.match_index[1] = 2;
+    s.next_index[2] = 7;
+    s.match_index[2] = 6;
+    const HandleResult r = handle(s, 1, Ack(true, 3), kCluster3);
     const auto sent = AppendsTo(r, 1);
     CHECK(sent.size() == 1);
     if (sent.size() == 1) {
@@ -143,7 +162,8 @@ void test_stale_acks_do_not_multiply() {
 int main() {
     test_stale_success_ack_sends_nothing();
     test_duplicate_success_ack_sends_nothing();
-    test_advancing_ack_sends_the_next_entry();
+    test_advancing_ack_sends_the_next_entries();
+    test_advancing_ack_with_batch_of_one_sends_the_next_entry();
     test_advancing_ack_to_the_end_sends_nothing();
     test_failure_still_backs_off_and_retries();
     test_stale_acks_do_not_multiply();

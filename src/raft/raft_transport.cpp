@@ -54,8 +54,13 @@ RaftTransport::RaftTransport(NodeId self_id, int listen_port,
     : self_id_(self_id),
       listen_port_(listen_port),
       peers_(std::move(peers)),
-      on_message_(std::move(on_message)),
-      pool_(thread_pool_size) {}  // initialized last, matching declaration order
+      on_message_(std::move(on_message)) {
+    (void)thread_pool_size;
+    for (const auto& [id, address] : peers_) {
+        (void)address;
+        peers_out_.emplace(id, std::make_unique<Outbound>());
+    }
+}
 
 RaftTransport::~RaftTransport() { Stop(); }
 
@@ -107,6 +112,14 @@ bool RaftTransport::Start() {
 
     running_ = true;
     accept_thread_ = std::thread(&RaftTransport::AcceptLoop, this);
+    for (auto& [id, out] : peers_out_) {
+        Outbound& o = *out;
+        {
+            std::lock_guard<std::mutex> lock(o.mutex);
+            o.stopping = false;
+        }
+        o.thread = std::thread([this, id = id, &o] { SenderLoop(id, o); });
+    }
     return true;
 }
 
@@ -139,13 +152,23 @@ void RaftTransport::Stop() {
     for (auto& r : readers_) r.thread.join();
     readers_.clear();
 
-    {
-        std::lock_guard<std::mutex> lock(outbound_mutex_);
-        for (auto& [peer, fd] : outbound_fds_) {
-            (void)peer;
-            ::close(fd);
+    // Stop the sender threads. shutdown() unblocks one stuck in write() to
+    // a peer that stopped reading; the thread itself closes the socket.
+    for (auto& [id, out] : peers_out_) {
+        (void)id;
+        Outbound& o = *out;
+        {
+            std::lock_guard<std::mutex> lock(o.mutex);
+            o.stopping = true;
+            if (o.fd >= 0) ::shutdown(o.fd, SHUT_RDWR);
         }
-        outbound_fds_.clear();
+        o.wake.notify_all();
+    }
+    for (auto& [id, out] : peers_out_) {
+        (void)id;
+        if (out->thread.joinable()) out->thread.join();
+        std::lock_guard<std::mutex> lock(out->mutex);
+        out->frames.clear();  // a restarted transport starts empty
     }
 }
 
@@ -219,62 +242,85 @@ void RaftTransport::HandleInboundConnection(int fd) {
     ::close(fd);
 }
 
-// Caller must already hold outbound_mutex_ for the full duration of the
-// call — see design notes §3.5. This function never locks internally.
-bool RaftTransport::ConnectLocked(NodeId to) {
-    if (outbound_fds_.count(to)) return true;
-
+int RaftTransport::Connect(NodeId to) const {
     const auto it = peers_.find(to);
-    if (it == peers_.end()) return false;  // unknown peer id
+    if (it == peers_.end()) return -1;  // unknown peer id
 
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return false;
+    if (fd < 0) return -1;
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(static_cast<uint16_t>(it->second.port));
     if (::inet_pton(AF_INET, it->second.host.c_str(), &addr.sin_addr) <= 0) {
         ::close(fd);
-        return false;
+        return -1;
     }
 
     if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
         ::close(fd);
-        return false;  // peer unreachable right now — Send() just drops
+        return -1;  // peer unreachable right now — the message is dropped
     }
 
     std::string preamble;
     write_u32_le(preamble, static_cast<std::uint32_t>(self_id_));
     if (!write_all(fd, preamble.data(), preamble.size())) {
         ::close(fd);
-        return false;
+        return -1;
     }
+    return fd;
+}
 
-    outbound_fds_[to] = fd;
-    return true;
+void RaftTransport::SenderLoop(NodeId to, Outbound& o) {
+    std::unique_lock<std::mutex> lock(o.mutex);
+    while (true) {
+        o.wake.wait(lock, [&] { return o.stopping || !o.frames.empty(); });
+        if (o.stopping) break;
+        // Everything queued goes out in one write, in queue order.
+        std::string batch;
+        while (!o.frames.empty()) {
+            batch += o.frames.front();
+            o.frames.pop_front();
+        }
+        int fd = o.fd;
+        lock.unlock();
+        if (fd < 0) {
+            fd = Connect(to);
+            lock.lock();
+            if (fd < 0) continue;  // unreachable: these frames are dropped
+            if (o.stopping) {      // Stop() could not see this fd to shut it down
+                ::close(fd);
+                break;
+            }
+            o.fd = fd;
+            lock.unlock();
+        }
+        const bool ok = write_all(fd, batch.data(), batch.size());
+        lock.lock();
+        if (!ok) {
+            ::close(o.fd);
+            o.fd = -1;  // the next frame re-dials
+        }
+    }
+    if (o.fd >= 0) {
+        ::close(o.fd);
+        o.fd = -1;
+    }
 }
 
 void RaftTransport::Send(NodeId to, const Message& message) {
-    pool_.Enqueue([this, to, message] {
-        // Held for the ENTIRE connect+write sequence, not just the fd
-        // lookup — see design notes §3.5. This is what prevents two
-        // concurrent Send() tasks from interleaving their writes on the
-        // same socket, which otherwise corrupts the frame stream at the
-        // byte level (not merely reordering it). The cost: every
-        // outbound send on this node, even to different peers, is
-        // serialized through one lock — an acceptable tradeoff at this
-        // project's scale (see design notes §4).
-        std::lock_guard<std::mutex> lock(outbound_mutex_);
-
-        if (!ConnectLocked(to)) return;  // dropped — see design notes §2.4
-
-        const int fd = outbound_fds_.at(to);
-        const std::string frame = encode_frame(message);
-        if (!write_all(fd, frame.data(), frame.size())) {
-            ::close(fd);
-            outbound_fds_.erase(to);  // next Send() to this peer re-dials
-        }
-    });
+    const auto it = peers_out_.find(to);
+    if (it == peers_out_.end()) return;  // unknown peer id: dropped
+    std::string frame = encode_frame(message);
+    Outbound& o = *it->second;
+    {
+        std::lock_guard<std::mutex> lock(o.mutex);
+        // Raft tolerates lost messages; an unbounded queue to a dead peer
+        // it does not tolerate. Drop the oldest: newer ones supersede it.
+        if (o.frames.size() >= kMaxQueuedFrames) o.frames.pop_front();
+        o.frames.push_back(std::move(frame));
+    }
+    o.wake.notify_one();
 }
 
 }  // namespace raft

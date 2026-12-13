@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -84,16 +85,10 @@ void test_basic_send_and_receive() {
     }
 }
 
-// Five independently-enqueued Send() calls to the same peer. Each
-// ThreadPool task acquires outbound_mutex_ before writing (design notes
-// §3.5), so no frame is ever corrupted by interleaved writes — but which
-// task acquires the lock FIRST is an OS scheduling decision, not
-// something tied to Send() call order. This test deliberately does NOT
-// assert arrival order: Raft's own protocol is explicitly designed to
-// tolerate reordering (design doc §4.2), so RaftTransport promising an
-// ordering guarantee here would be solving a problem Raft doesn't have.
-// What's actually required — and checked here — is that all five
-// distinct, uncorrupted messages arrive.
+// Five Send() calls to the same peer: all five distinct, uncorrupted
+// messages arrive. (Before Phase 5 M3c sends ran on a shared pool and could
+// arrive in any order; arrival order is now checked separately, by
+// test_sends_to_one_peer_arrive_in_send_order.)
 void test_multiple_messages_all_arrive_uncorrupted() {
     ReceivedSink sink;
     raft::RaftTransport receiver(1, 17011, {}, [&](raft::NodeId from, const raft::Message& m) {
@@ -305,6 +300,47 @@ void test_sends_still_flow_after_every_peer_has_connected_in() {
     CHECK(reached == kSpokes);
 }
 
+// Phase 5 (M3c): messages to one peer arrive in the order they were sent.
+// Before M3c, sends were tasks on a 4-thread pool, and the thread that took
+// the outbound lock first was not necessarily the one with the earliest
+// send, so a leader's AppendEntries reached a follower out of order and
+// the follower rejected them (docs/phase5/sharding-scaling.md, M2: 1.0-1.8
+// rejections per write).
+void test_sends_to_one_peer_arrive_in_send_order() {
+    constexpr int kMessages = 2000;
+    ReceivedSink sink;
+    raft::RaftTransport receiver(1, 17111, {}, [&](raft::NodeId from, const raft::Message& m) {
+        sink.OnMessage(from, m);
+    });
+    CHECK(receiver.Start());
+    raft::RaftTransport sender(0, 17112, {{1, raft::PeerAddress{"127.0.0.1", 17111}}},
+                               [](raft::NodeId, const raft::Message&) {});
+    CHECK(sender.Start());
+
+    for (int i = 1; i <= kMessages; ++i) {
+        raft::AppendEntriesRequest req;
+        req.term = 1;
+        req.prev_log_index = static_cast<raft::LogIndex>(i);
+        sender.Send(1, req);
+    }
+    CHECK(sink.WaitForCount(kMessages, std::chrono::milliseconds(10000)));
+    const auto received = sink.Snapshot();
+    CHECK(received.size() == static_cast<std::size_t>(kMessages));
+    int out_of_order = 0;
+    raft::LogIndex last = 0;
+    for (const auto& [from, msg] : received) {
+        const auto* got = std::get_if<raft::AppendEntriesRequest>(&msg);
+        CHECK(got != nullptr);
+        if (!got) continue;
+        if (got->prev_log_index <= last) ++out_of_order;
+        last = std::max(last, got->prev_log_index);
+    }
+    if (out_of_order != 0) {
+        std::fprintf(stderr, "%d of %d messages arrived after a later one\n", out_of_order, kMessages);
+    }
+    CHECK(out_of_order == 0);
+}
+
 }  // namespace
 
 
@@ -318,6 +354,7 @@ int main() {
     test_stop_with_active_connection_does_not_hang();
     test_start_stop_cycles_are_prompt_and_reuse_the_port();
     test_sends_still_flow_after_every_peer_has_connected_in();
+    test_sends_to_one_peer_arrive_in_send_order();
 
     if (g_failures == 0) {
         std::printf("raft_transport_test: all checks passed\n");

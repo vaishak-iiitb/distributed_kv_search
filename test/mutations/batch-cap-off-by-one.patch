@@ -1,0 +1,11 @@
+--- a/src/raft/state_machine.cpp	2026-12-13 15:37:00
++++ b/src/raft/state_machine.cpp	2026-12-13 15:37:00
+@@ -341,7 +341,7 @@
+     req.leader_commit = state.commit_index;
+     std::size_t bytes = 0;
+     for (LogIndex i = next; i <= state.log.last_index(); ++i) {
+-        if (req.entries.size() >= state.max_batch_entries) break;
++        if (req.entries.size() > state.max_batch_entries) break;  // MUTATION: one entry over the cap
+         const auto entry = state.log.at(i);
+         if (!entry) break;
+         if (!req.entries.empty() && bytes + entry->command.size() > state.max_batch_bytes) break;

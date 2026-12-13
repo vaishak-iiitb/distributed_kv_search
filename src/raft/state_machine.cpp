@@ -92,6 +92,7 @@ void maybe_advance_leader_commit(RaftState& state, std::size_t cluster_size,
 void become_leader(RaftState& state, HandleResult& result) {
     state.role = Role::kLeader;
     result.became_leader = true;
+    state.in_flight.clear();  // M3c
 
     AppendEntriesRequest heartbeat;
     heartbeat.term = state.current_term;
@@ -286,16 +287,15 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
     // stale or duplicate ack used to resend too, and under continuous writes
     // that kept a growing number of duplicate messages circulating
     // (docs/phase3/append-storm.md). Lost acks are covered by heartbeats.
-    if (next <= state.log.last_index() && (!resp.success || advanced)) {
-        const auto entry = state.log.at(next);
-        AppendEntriesRequest retry;
-        retry.term = state.current_term;
-        retry.leader_id = state.self_id;
-        retry.prev_log_index = next - 1;
-        retry.prev_log_term = state.log.term_at(next - 1);
-        retry.entries = {*entry};
-        retry.leader_commit = state.commit_index;  // Step 7: real value
-        result.messages.push_back(Outgoing{from, retry});
+    //
+    // M3c: such a reply also answers the request in flight to this peer, so
+    // the next batch (everything from `next`, up to the caps) goes now.
+    if (!resp.success || advanced) {
+        state.in_flight.erase(from);
+        if (next <= state.log.last_index()) {
+            result.messages.push_back(Outgoing{from, build_append_entries(state, next)});
+            state.in_flight.insert(from);
+        }
     }
 
     // Step 7: recompute after every successful ack — a majority might
@@ -332,6 +332,25 @@ HandleResult handle(RaftState& state, NodeId from, const Event& event,
         event);
 }
 
+AppendEntriesRequest build_append_entries(const RaftState& state, LogIndex next) {
+    AppendEntriesRequest req;
+    req.term = state.current_term;
+    req.leader_id = state.self_id;
+    req.prev_log_index = next - 1;
+    req.prev_log_term = state.log.term_at(next - 1);
+    req.leader_commit = state.commit_index;
+    std::size_t bytes = 0;
+    for (LogIndex i = next; i <= state.log.last_index(); ++i) {
+        if (req.entries.size() >= state.max_batch_entries) break;
+        const auto entry = state.log.at(i);
+        if (!entry) break;
+        if (!req.entries.empty() && bytes + entry->command.size() > state.max_batch_bytes) break;
+        bytes += entry->command.size();
+        req.entries.push_back(*entry);
+    }
+    return req;
+}
+
 HandleResult on_leader_log_durable(RaftState& state, std::size_t cluster_size) {
     HandleResult result;
     if (state.role == Role::kLeader) maybe_advance_leader_commit(state, cluster_size, result);
@@ -350,15 +369,30 @@ ProposeResult propose(RaftState& state, std::string command) {
     result.accepted = true;
     result.index = new_index;
 
-    AppendEntriesRequest req;
-    req.term = state.current_term;
-    req.leader_id = state.self_id;
-    req.prev_log_index = prev_index;
-    req.prev_log_term = prev_term;
-    req.entries = {LogEntry{entry_term, std::move(command)}};
-    req.leader_commit = state.commit_index;  // Step 7: real value
-
-    result.to_send.messages.push_back(Outgoing{kBroadcast, req});
+    // M3c: a peer with a request in flight gets this entry in its next
+    // batch, sent when that request is answered. A peer with none gets a
+    // batch now (just this entry, if it is caught up).
+    const bool every_peer_known =
+        state.known_cluster_size > 0 && state.next_index.size() + 1 >= state.known_cluster_size;
+    if (every_peer_known) {
+        for (const auto& [peer, next] : state.next_index) {
+            if (state.in_flight.count(peer) > 0 || next > new_index) continue;
+            result.to_send.messages.push_back(Outgoing{peer, build_append_entries(state, next)});
+            state.in_flight.insert(peer);
+        }
+    } else {
+        // Right after an election, before every peer has replied once, the
+        // leader does not know all peer ids or next indexes: broadcast this
+        // one entry, as before M3c. Peers it reaches twice ignore the copy.
+        AppendEntriesRequest req;
+        req.term = state.current_term;
+        req.leader_id = state.self_id;
+        req.prev_log_index = prev_index;
+        req.prev_log_term = prev_term;
+        req.entries = {LogEntry{entry_term, std::move(command)}};
+        req.leader_commit = state.commit_index;  // Step 7: real value
+        result.to_send.messages.push_back(Outgoing{kBroadcast, req});
+    }
 
     // Phase 5 (M1a): in a single-node group no ack will ever arrive, so the
     // commit rule has to run here. With more nodes the leader's own copy is
