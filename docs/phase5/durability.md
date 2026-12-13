@@ -205,3 +205,18 @@ To compare a run made after M4 with them, use `KV_FSYNC_MODE=plain`.
 
 The test suite takes longer now: `ctest` 159 s instead of about 90 s on
 this machine.
+
+## Mutations
+
+[mutations.md](../mutations.md) has the rows.
+
+- `wal-every-write-no-sync`: with `kEveryWrite`, the WAL skips its sync.
+  - `test_durability` kills it in 3 of 3 runs.
+  - `power_loss.sh 3 single` on the mutated tree kills it too: 3 of 3
+    trials lost every acknowledged write (5,592–6,549 per trial). That run
+    is not in mutations.md; `mutation_check.sh` drives a cmake target,
+    not the container.
+- `rewrite-no-dir-sync`: `Rewrite` skips the directory sync after its
+  rename. `persistence_test` kills it in 3 of 3 runs (through the
+  directory-sync count). No crash test can kill it, because LazyFS does
+  not drop directory entries (above).
