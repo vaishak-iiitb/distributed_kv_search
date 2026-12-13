@@ -32,8 +32,11 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
    with 8 writers, [phase3/append-storm.md](phase3/append-storm.md)).
 5. Client port concurrency capped at 4 per node (`ClientServer` pool); by
    code reading, idle connections could stall it (untested).
-6. Sharding showed no scaling on one 8-core machine (benchmarks.md); the
-   bottleneck was not investigated.
+6. Sharding showed no scaling on one 8-core machine (benchmarks.md).
+   Diagnosed in Phase 5 (M2, [phase5/sharding-scaling.md](phase5/sharding-scaling.md)):
+   not CPU, client or (measurably) disk, but the replication protocol.
+   One-entry AppendEntries per proposal, reordered on the way out, so about
+   30% were rejected. Fix in progress (M3).
 7. ~~A 1-node group never elects itself; follower election timers reset only
    on a successful AppendEntries.~~ Fixed in Phase 5 (M1),
    [phase5/raft-small-fixes.md](phase5/raft-small-fixes.md).

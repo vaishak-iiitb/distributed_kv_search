@@ -1,0 +1,371 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" font-family="monospace" font-size="11">
+<text x="4" y="12">ALL-kv_metadata_server (96456 samples; hover for names)</text>
+<g><title>thread: 96456 samples (100.0%)</title><rect x="0.00" y="20" width="1200.00" height="15" fill="hsl(29,80%,62%)"/>
+<text x="2.00" y="31">thread</text>
+</g>
+<g><title>start: 7243 samples (7.5%)</title><rect x="0.00" y="36" width="90.11" height="15" fill="hsl(37,80%,62%)"/>
+<text x="2.00" y="47">start</text>
+</g>
+<g><title>main: 7243 samples (7.5%)</title><rect x="0.00" y="52" width="90.11" height="15" fill="hsl(21,80%,62%)"/>
+<text x="2.00" y="63">main</text>
+</g>
+<g><title>std::this_thread::sleep_for(std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt; const&amp;): 7243 samples (7.5%)</title><rect x="0.00" y="68" width="90.11" height="15" fill="hsl(29,80%,62%)"/>
+<text x="2.00" y="79">std::this_t..</text>
+</g>
+<g><title>nanosleep: 7243 samples (7.5%)</title><rect x="0.00" y="84" width="90.11" height="15" fill="hsl(31,80%,62%)"/>
+<text x="2.00" y="95">nanosleep</text>
+</g>
+<g><title>__semwait_signal: 7089 samples (7.3%)</title><rect x="0.00" y="100" width="88.19" height="15" fill="hsl(48,80%,62%)"/>
+<text x="2.00" y="111">__semwait_s..</text>
+</g>
+<g><title>clock_get_time: 154 samples (0.2%)</title><rect x="88.19" y="100" width="1.92" height="15" fill="hsl(30,80%,62%)"/>
+</g>
+<g><title>mach_msg2_internal: 154 samples (0.2%)</title><rect x="88.19" y="116" width="1.92" height="15" fill="hsl(10,80%,62%)"/>
+</g>
+<g><title>mach_msg2_trap: 154 samples (0.2%)</title><rect x="88.19" y="132" width="1.92" height="15" fill="hsl(48,80%,62%)"/>
+</g>
+<g><title>thread_start: 89213 samples (92.5%)</title><rect x="90.11" y="36" width="1109.89" height="15" fill="hsl(32,80%,62%)"/>
+<text x="92.11" y="47">thread_start</text>
+</g>
+<g><title>_pthread_start: 89213 samples (92.5%)</title><rect x="90.11" y="52" width="1109.89" height="15" fill="hsl(49,80%,62%)"/>
+<text x="92.11" y="63">_pthread_start</text>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, raft::RaftTransport::AcceptLoop()::$_0&gt;&gt;(void*): 9540 samples (9.9%)</title><rect x="90.11" y="68" width="118.69" height="15" fill="hsl(20,80%,62%)"/>
+<text x="92.11" y="79">std::__thread_p..</text>
+</g>
+<g><title>raft::RaftTransport::HandleInboundConnection(int): 9538 samples (9.9%)</title><rect x="90.11" y="84" width="118.66" height="15" fill="hsl(38,80%,62%)"/>
+<text x="92.11" y="95">raft::RaftTrans..</text>
+</g>
+<g><title>raft::RaftNode::OnMessage(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 2948 samples (3.1%)</title><rect x="90.48" y="100" width="36.68" height="15" fill="hsl(45,80%,62%)"/>
+</g>
+<g><title>raft::PersistentRaftNode::Handle(unsigned int, std::variant&lt;raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;, unsigned long): 1292 samples (1.3%)</title><rect x="90.94" y="116" width="16.07" height="15" fill="hsl(26,80%,62%)"/>
+</g>
+<g><title>raft::PersistentRaftNode::ApplyCommitted(std::vector&lt;raft::LogEntry&gt; const&amp;): 341 samples (0.4%)</title><rect x="90.94" y="132" width="4.24" height="15" fill="hsl(43,80%,62%)"/>
+</g>
+<g><title>KVEngine::Put(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 328 samples (0.3%)</title><rect x="90.94" y="148" width="4.08" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>Memtable::Put(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 326 samples (0.3%)</title><rect x="90.96" y="164" width="4.06" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>Memtable::ApplyToSkipList(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;, OpType): 74 samples (0.1%)</title><rect x="90.96" y="180" width="0.92" height="15" fill="hsl(21,80%,62%)"/>
+</g>
+<g><title>SkipList::Insert(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 70 samples (0.1%)</title><rect x="90.96" y="196" width="0.87" height="15" fill="hsl(22,80%,62%)"/>
+</g>
+<g><title>_platform_memcmp: 46 samples (0.0%)</title><rect x="90.97" y="212" width="0.57" height="15" fill="hsl(22,80%,62%)"/>
+</g>
+<g><title>Wal::Append(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;, OpType): 251 samples (0.3%)</title><rect x="91.88" y="180" width="3.12" height="15" fill="hsl(38,80%,62%)"/>
+</g>
+<g><title>std::basic_filebuf&lt;char&gt;::seekoff(long long, std::ios_base::seekdir, unsigned int): 47 samples (0.0%)</title><rect x="91.88" y="196" width="0.58" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>fseeko: 38 samples (0.0%)</title><rect x="91.88" y="212" width="0.47" height="15" fill="hsl(30,80%,62%)"/>
+</g>
+<g><title>_fseeko: 38 samples (0.0%)</title><rect x="91.88" y="228" width="0.47" height="15" fill="hsl(48,80%,62%)"/>
+</g>
+<g><title>_sseek: 37 samples (0.0%)</title><rect x="91.88" y="244" width="0.46" height="15" fill="hsl(31,80%,62%)"/>
+</g>
+<g><title>__lseek: 33 samples (0.0%)</title><rect x="91.91" y="260" width="0.41" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>std::basic_ostream&lt;char&gt;::flush(): 194 samples (0.2%)</title><rect x="92.46" y="196" width="2.41" height="15" fill="hsl(10,80%,62%)"/>
+</g>
+<g><title>std::basic_filebuf&lt;char&gt;::sync(): 194 samples (0.2%)</title><rect x="92.46" y="212" width="2.41" height="15" fill="hsl(22,80%,62%)"/>
+</g>
+<g><title>fflush: 186 samples (0.2%)</title><rect x="92.46" y="228" width="2.31" height="15" fill="hsl(10,80%,62%)"/>
+</g>
+<g><title>__sflush: 183 samples (0.2%)</title><rect x="92.46" y="244" width="2.28" height="15" fill="hsl(30,80%,62%)"/>
+</g>
+<g><title>_swrite: 183 samples (0.2%)</title><rect x="92.46" y="260" width="2.28" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>__swrite: 183 samples (0.2%)</title><rect x="92.46" y="276" width="2.28" height="15" fill="hsl(32,80%,62%)"/>
+</g>
+<g><title>__write_nocancel: 183 samples (0.2%)</title><rect x="92.46" y="292" width="2.28" height="15" fill="hsl(24,80%,62%)"/>
+</g>
+<g><title>raft::PersistentRaftNode::PersistNewLogEntries(unsigned long long): 864 samples (0.9%)</title><rect x="95.19" y="132" width="10.75" height="15" fill="hsl(11,80%,62%)"/>
+</g>
+<g><title>raft::PersistedLogStore::Append(unsigned long long, std::basic_string&lt;char&gt; const&amp;): 859 samples (0.9%)</title><rect x="95.22" y="148" width="10.69" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>raft::PersistedLogStore::AppendBatch(std::vector&lt;raft::LogEntry&gt; const&amp;, bool): 854 samples (0.9%)</title><rect x="95.25" y="164" width="10.62" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>fsync: 655 samples (0.7%)</title><rect x="95.33" y="180" width="8.15" height="15" fill="hsl(22,80%,62%)"/>
+</g>
+<g><title>write: 173 samples (0.2%)</title><rect x="103.66" y="180" width="2.15" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>raft::handle(raft::RaftState&amp;, unsigned int, std::variant&lt;raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;, unsigned long): 81 samples (0.1%)</title><rect x="105.93" y="132" width="1.01" height="15" fill="hsl(32,80%,62%)"/>
+</g>
+<g><title>decltype(auto) std::__variant_detail::__visitation::__base::__dispatcher&lt;4ul&gt;::__dispatch[abi:nqe210106]&lt;std::__variant_detail::__visitation::__variant::__value_visitor&lt;raft::handle(raft::RaftState&amp;, unsigned int, std::variant&lt;raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;, unsigned long)::$_0&gt;&amp;&amp;, std::__variant_detail::__base&lt;(std::__variant_detail::_Trait)1, raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;&gt;(std::__variant_detail::__visitation::__variant::__value_visitor&lt;raft::handle(raft::RaftState&amp;, unsigned int, std::variant&lt;raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;, unsigned long)::$_0&gt;&amp;&amp;, std::__variant_detail::__base&lt;(std::__variant_detail::_Trait)1, raft::ElectionTimeout, raft::Received&lt;raft::RequestVoteRequest&gt;, raft::Received&lt;raft::RequestVoteResponse&gt;, raft::Received&lt;raft::AppendEntriesRequest&gt;, raft::Received&lt;raft::AppendEntriesResponse&gt;&gt; const&amp;): 62 samples (0.1%)</title><rect x="106.17" y="148" width="0.77" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>raft::(anonymous namespace)::maybe_advance_leader_commit(raft::RaftState&amp;, unsigned long, raft::HandleResult&amp;): 33 samples (0.0%)</title><rect x="106.23" y="164" width="0.41" height="15" fill="hsl(31,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::SendTo(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 207 samples (0.2%)</title><rect x="107.08" y="116" width="2.58" height="15" fill="hsl(39,80%,62%)"/>
+</g>
+<g><title>raft::RaftTransport::Send(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 192 samples (0.2%)</title><rect x="107.12" y="132" width="2.39" height="15" fill="hsl(19,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::notify_one(): 170 samples (0.2%)</title><rect x="107.38" y="148" width="2.11" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>pthread_cond_signal: 170 samples (0.2%)</title><rect x="107.38" y="164" width="2.11" height="15" fill="hsl(24,80%,62%)"/>
+</g>
+<g><title>__psynch_cvsignal: 166 samples (0.2%)</title><rect x="107.38" y="180" width="2.07" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::notify_all(): 109 samples (0.1%)</title><rect x="109.77" y="116" width="1.36" height="15" fill="hsl(29,80%,62%)"/>
+</g>
+<g><title>pthread_cond_broadcast: 107 samples (0.1%)</title><rect x="109.79" y="132" width="1.33" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>__psynch_cvbroad: 103 samples (0.1%)</title><rect x="109.79" y="148" width="1.28" height="15" fill="hsl(21,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 1178 samples (1.2%)</title><rect x="111.12" y="116" width="14.66" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 1173 samples (1.2%)</title><rect x="111.12" y="132" width="14.59" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 1173 samples (1.2%)</title><rect x="111.12" y="148" width="14.59" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 1172 samples (1.2%)</title><rect x="111.12" y="164" width="14.58" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::unlock(): 85 samples (0.1%)</title><rect x="125.78" y="116" width="1.06" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_unlock_slow: 82 samples (0.1%)</title><rect x="125.78" y="132" width="1.02" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_wake: 82 samples (0.1%)</title><rect x="125.78" y="148" width="1.02" height="15" fill="hsl(27,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexdrop: 82 samples (0.1%)</title><rect x="125.78" y="164" width="1.02" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>raft::decode_frame(std::basic_string_view&lt;char&gt;): 38 samples (0.0%)</title><rect x="127.16" y="100" width="0.47" height="15" fill="hsl(12,80%,62%)"/>
+</g>
+<g><title>read: 6505 samples (6.7%)</title><rect x="127.63" y="100" width="80.93" height="15" fill="hsl(29,80%,62%)"/>
+<text x="129.63" y="111">read</text>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, void (ThreadPool::*)(), ThreadPool*&gt;&gt;(void*): 57944 samples (60.1%)</title><rect x="208.80" y="68" width="720.88" height="15" fill="hsl(39,80%,62%)"/>
+<text x="210.80" y="79">std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, void (ThreadPool::*)()..</text>
+</g>
+<g><title>ThreadPool::WorkerLoop(): 57944 samples (60.1%)</title><rect x="208.80" y="84" width="720.88" height="15" fill="hsl(47,80%,62%)"/>
+<text x="210.80" y="95">ThreadPool::WorkerLoop()</text>
+</g>
+<g><title>raft::ClientServer::HandleClient(int): 9185 samples (9.5%)</title><rect x="208.81" y="100" width="114.27" height="15" fill="hsl(33,80%,62%)"/>
+<text x="210.81" y="111">raft::ClientSer..</text>
+</g>
+<g><title>close: 36 samples (0.0%)</title><rect x="208.88" y="116" width="0.45" height="15" fill="hsl(34,80%,62%)"/>
+</g>
+<g><title>raft::ClientServer::HandleLine(std::basic_string&lt;char&gt; const&amp;): 6215 samples (6.4%)</title><rect x="209.36" y="116" width="77.32" height="15" fill="hsl(43,80%,62%)"/>
+<text x="211.36" y="127">raft::Cli..</text>
+</g>
+<g><title>raft::RaftNode::CurrentRole(): 213 samples (0.2%)</title><rect x="209.43" y="132" width="2.65" height="15" fill="hsl(20,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 210 samples (0.2%)</title><rect x="209.43" y="148" width="2.61" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 210 samples (0.2%)</title><rect x="209.43" y="164" width="2.61" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 210 samples (0.2%)</title><rect x="209.43" y="180" width="2.61" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 210 samples (0.2%)</title><rect x="209.43" y="196" width="2.61" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::GetFromLeader(std::basic_string&lt;char&gt; const&amp;, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000l&gt;&gt;): 2722 samples (2.8%)</title><rect x="212.08" y="132" width="33.86" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>KVEngine::Get(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt;*): 139 samples (0.1%)</title><rect x="212.08" y="148" width="1.73" height="15" fill="hsl(31,80%,62%)"/>
+</g>
+<g><title>SSTable::Get(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt;*) const: 31 samples (0.0%)</title><rect x="212.38" y="164" width="0.39" height="15" fill="hsl(31,80%,62%)"/>
+</g>
+<g><title>SSTable::SSTable(std::basic_string&lt;char&gt; const&amp;): 82 samples (0.1%)</title><rect x="212.76" y="164" width="1.02" height="15" fill="hsl(28,80%,62%)"/>
+</g>
+<g><title>std::basic_ifstream&lt;char&gt;::basic_ifstream(std::basic_string&lt;char&gt; const&amp;, unsigned int): 44 samples (0.0%)</title><rect x="212.79" y="180" width="0.55" height="15" fill="hsl(39,80%,62%)"/>
+</g>
+<g><title>std::basic_filebuf&lt;char&gt;::open(char const*, unsigned int): 43 samples (0.0%)</title><rect x="212.80" y="196" width="0.53" height="15" fill="hsl(48,80%,62%)"/>
+</g>
+<g><title>fopen: 43 samples (0.0%)</title><rect x="212.80" y="212" width="0.53" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>open$NOCANCEL: 39 samples (0.0%)</title><rect x="212.83" y="228" width="0.49" height="15" fill="hsl(27,80%,62%)"/>
+</g>
+<g><title>__open_nocancel: 39 samples (0.0%)</title><rect x="212.83" y="244" width="0.49" height="15" fill="hsl(24,80%,62%)"/>
+</g>
+<g><title>std::basic_istream&lt;char&gt;::read(char*, long): 26 samples (0.0%)</title><rect x="213.34" y="180" width="0.32" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::SendTo(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 31 samples (0.0%)</title><rect x="213.85" y="148" width="0.39" height="15" fill="hsl(39,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::wait_until[abi:nqe210106]&lt;std::chrono::steady_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt;(std::unique_lock&lt;std::mutex&gt;&amp;, std::chrono::time_point&lt;std::chrono::steady_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt; const&amp;): 2217 samples (2.3%)</title><rect x="214.53" y="148" width="27.58" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::__do_timed_wait(std::unique_lock&lt;std::mutex&gt;&amp;, std::chrono::time_point&lt;std::chrono::system_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt;): 2207 samples (2.3%)</title><rect x="214.64" y="164" width="27.46" height="15" fill="hsl(49,80%,62%)"/>
+</g>
+<g><title>_pthread_cond_wait: 2205 samples (2.3%)</title><rect x="214.64" y="180" width="27.43" height="15" fill="hsl(41,80%,62%)"/>
+</g>
+<g><title>__gettimeofday: 25 samples (0.0%)</title><rect x="214.64" y="196" width="0.31" height="15" fill="hsl(21,80%,62%)"/>
+</g>
+<g><title>__psynch_cvwait: 1690 samples (1.8%)</title><rect x="214.95" y="196" width="21.03" height="15" fill="hsl(26,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 486 samples (0.5%)</title><rect x="235.99" y="196" width="6.05" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 484 samples (0.5%)</title><rect x="235.99" y="212" width="6.02" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 482 samples (0.5%)</title><rect x="235.99" y="228" width="6.00" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 277 samples (0.3%)</title><rect x="242.11" y="148" width="3.45" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 277 samples (0.3%)</title><rect x="242.11" y="164" width="3.45" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 277 samples (0.3%)</title><rect x="242.11" y="180" width="3.45" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 277 samples (0.3%)</title><rect x="242.11" y="196" width="3.45" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::unlock(): 28 samples (0.0%)</title><rect x="245.56" y="148" width="0.35" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_unlock_slow: 27 samples (0.0%)</title><rect x="245.56" y="164" width="0.34" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_wake: 27 samples (0.0%)</title><rect x="245.56" y="180" width="0.34" height="15" fill="hsl(27,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexdrop: 27 samples (0.0%)</title><rect x="245.56" y="196" width="0.34" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::ProposePutAndWait(unsigned long long, unsigned long long, std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000l&gt;&gt;): 3242 samples (3.4%)</title><rect x="245.94" y="132" width="40.33" height="15" fill="hsl(13,80%,62%)"/>
+<text x="247.94" y="143">raft..</text>
+</g>
+<g><title>raft::PersistentRaftNode::ProposePut(unsigned long long, unsigned long long, std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 403 samples (0.4%)</title><rect x="245.96" y="148" width="5.01" height="15" fill="hsl(18,80%,62%)"/>
+</g>
+<g><title>raft::PersistentRaftNode::Propose(std::basic_string&lt;char&gt;): 391 samples (0.4%)</title><rect x="245.98" y="164" width="4.86" height="15" fill="hsl(19,80%,62%)"/>
+</g>
+<g><title>raft::PersistentRaftNode::PersistNewLogEntries(unsigned long long): 383 samples (0.4%)</title><rect x="245.98" y="180" width="4.76" height="15" fill="hsl(11,80%,62%)"/>
+</g>
+<g><title>raft::PersistedLogStore::Append(unsigned long long, std::basic_string&lt;char&gt; const&amp;): 381 samples (0.4%)</title><rect x="245.99" y="196" width="4.74" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>raft::PersistedLogStore::AppendBatch(std::vector&lt;raft::LogEntry&gt; const&amp;, bool): 380 samples (0.4%)</title><rect x="246.01" y="212" width="4.73" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>fsync: 298 samples (0.3%)</title><rect x="246.02" y="228" width="3.71" height="15" fill="hsl(22,80%,62%)"/>
+</g>
+<g><title>write: 70 samples (0.1%)</title><rect x="249.84" y="228" width="0.87" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::SendTo(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 57 samples (0.1%)</title><rect x="250.97" y="148" width="0.71" height="15" fill="hsl(39,80%,62%)"/>
+</g>
+<g><title>raft::RaftTransport::Send(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 49 samples (0.1%)</title><rect x="250.97" y="164" width="0.61" height="15" fill="hsl(19,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::notify_one(): 39 samples (0.0%)</title><rect x="251.09" y="180" width="0.49" height="15" fill="hsl(44,80%,62%)"/>
+</g>
+<g><title>pthread_cond_signal: 39 samples (0.0%)</title><rect x="251.09" y="196" width="0.49" height="15" fill="hsl(24,80%,62%)"/>
+</g>
+<g><title>__psynch_cvsignal: 39 samples (0.0%)</title><rect x="251.09" y="212" width="0.49" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>raft::RaftNode::WaitForCommit(unsigned long long, unsigned long long, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000l&gt;&gt;, raft::PersistentRaftNode::DurableProposeResult): 2514 samples (2.6%)</title><rect x="251.68" y="148" width="31.28" height="15" fill="hsl(48,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::wait_until[abi:nqe210106]&lt;std::chrono::steady_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt;(std::unique_lock&lt;std::mutex&gt;&amp;, std::chrono::time_point&lt;std::chrono::steady_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt; const&amp;): 2340 samples (2.4%)</title><rect x="251.70" y="164" width="29.11" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::__do_timed_wait(std::unique_lock&lt;std::mutex&gt;&amp;, std::chrono::time_point&lt;std::chrono::system_clock, std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt;&gt;): 2330 samples (2.4%)</title><rect x="251.83" y="180" width="28.99" height="15" fill="hsl(49,80%,62%)"/>
+</g>
+<g><title>_pthread_cond_wait: 2328 samples (2.4%)</title><rect x="251.83" y="196" width="28.96" height="15" fill="hsl(41,80%,62%)"/>
+</g>
+<g><title>__psynch_cvwait: 1672 samples (1.7%)</title><rect x="252.03" y="212" width="20.80" height="15" fill="hsl(26,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 635 samples (0.7%)</title><rect x="272.83" y="212" width="7.90" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 634 samples (0.7%)</title><rect x="272.83" y="228" width="7.89" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 634 samples (0.7%)</title><rect x="272.83" y="244" width="7.89" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 160 samples (0.2%)</title><rect x="280.82" y="164" width="1.99" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 160 samples (0.2%)</title><rect x="280.82" y="180" width="1.99" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 160 samples (0.2%)</title><rect x="280.82" y="196" width="1.99" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 160 samples (0.2%)</title><rect x="280.82" y="212" width="1.99" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 215 samples (0.2%)</title><rect x="283.20" y="148" width="2.67" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 215 samples (0.2%)</title><rect x="283.20" y="164" width="2.67" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 214 samples (0.2%)</title><rect x="283.20" y="180" width="2.66" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 214 samples (0.2%)</title><rect x="283.20" y="196" width="2.66" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::unlock(): 31 samples (0.0%)</title><rect x="285.88" y="148" width="0.39" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_unlock_slow: 31 samples (0.0%)</title><rect x="285.88" y="164" width="0.39" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_wake: 31 samples (0.0%)</title><rect x="285.88" y="180" width="0.39" height="15" fill="hsl(27,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexdrop: 31 samples (0.0%)</title><rect x="285.88" y="196" width="0.39" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>read: 2706 samples (2.8%)</title><rect x="286.68" y="116" width="33.67" height="15" fill="hsl(29,80%,62%)"/>
+</g>
+<g><title>write: 214 samples (0.2%)</title><rect x="320.39" y="116" width="2.66" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>std::__function::__func&lt;raft::RaftTransport::Send(unsigned int, std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;)::$_0, void ()&gt;::operator()(): 1009 samples (1.0%)</title><rect x="323.09" y="100" width="12.55" height="15" fill="hsl(11,80%,62%)"/>
+</g>
+<g><title>raft::encode_frame(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 76 samples (0.1%)</title><rect x="323.24" y="116" width="0.95" height="15" fill="hsl(20,80%,62%)"/>
+</g>
+<g><title>decltype(auto) std::__variant_detail::__visitation::__base::__dispatcher&lt;2ul&gt;::__dispatch[abi:nqe210106]&lt;std::__variant_detail::__visitation::__variant::__value_visitor&lt;raft::(anonymous namespace)::Overloaded&lt;raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_0, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_1, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_2, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_3&gt;&gt;&amp;&amp;, std::__variant_detail::__base&lt;(std::__variant_detail::_Trait)1, raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;&gt;(std::__variant_detail::__visitation::__variant::__value_visitor&lt;raft::(anonymous namespace)::Overloaded&lt;raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_0, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_1, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_2, raft::(anonymous namespace)::encode_body(std::variant&lt;raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;, raft::(anonymous namespace)::Writer&amp;)::$_3&gt;&gt;&amp;&amp;, std::__variant_detail::__base&lt;(std::__variant_detail::_Trait)1, raft::RequestVoteRequest, raft::RequestVoteResponse, raft::AppendEntriesRequest, raft::AppendEntriesResponse&gt; const&amp;): 28 samples (0.0%)</title><rect x="323.33" y="132" width="0.35" height="15" fill="hsl(10,80%,62%)"/>
+</g>
+<g><title>std::mutex::lock(): 373 samples (0.4%)</title><rect x="324.19" y="116" width="4.64" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 369 samples (0.4%)</title><rect x="324.19" y="132" width="4.59" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 369 samples (0.4%)</title><rect x="324.19" y="148" width="4.59" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 369 samples (0.4%)</title><rect x="324.19" y="164" width="4.59" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::mutex::unlock(): 51 samples (0.1%)</title><rect x="328.83" y="116" width="0.63" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_unlock_slow: 50 samples (0.1%)</title><rect x="328.83" y="132" width="0.62" height="15" fill="hsl(42,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_wake: 50 samples (0.1%)</title><rect x="328.83" y="148" width="0.62" height="15" fill="hsl(27,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexdrop: 50 samples (0.1%)</title><rect x="328.83" y="164" width="0.62" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>write: 492 samples (0.5%)</title><rect x="329.46" y="116" width="6.12" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>std::condition_variable::wait(std::unique_lock&lt;std::mutex&gt;&amp;): 47695 samples (49.4%)</title><rect x="335.92" y="100" width="593.37" height="15" fill="hsl(49,80%,62%)"/>
+<text x="337.92" y="111">std::condition_variable::wait(std::unique_lock&lt;std::mutex&gt;&amp;)</text>
+</g>
+<g><title>_pthread_cond_wait: 47691 samples (49.4%)</title><rect x="335.92" y="116" width="593.32" height="15" fill="hsl(41,80%,62%)"/>
+<text x="337.92" y="127">_pthread_cond_wait</text>
+</g>
+<g><title>__psynch_cvwait: 47675 samples (49.4%)</title><rect x="335.92" y="132" width="593.12" height="15" fill="hsl(26,80%,62%)"/>
+<text x="337.92" y="143">__psynch_cvwait</text>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, void (raft::ClientServer::*)(), raft::ClientServer*&gt;&gt;(void*): 7243 samples (7.5%)</title><rect x="929.67" y="68" width="90.11" height="15" fill="hsl(31,80%,62%)"/>
+<text x="931.67" y="79">std::__thre..</text>
+</g>
+<g><title>raft::ClientServer::AcceptLoop(): 7243 samples (7.5%)</title><rect x="929.67" y="84" width="90.11" height="15" fill="hsl(28,80%,62%)"/>
+<text x="931.67" y="95">raft::Clien..</text>
+</g>
+<g><title>net::AcceptStopper::Accept(int): 7239 samples (7.5%)</title><rect x="929.68" y="100" width="90.06" height="15" fill="hsl(18,80%,62%)"/>
+<text x="931.68" y="111">net::Accept..</text>
+</g>
+<g><title>__accept: 78 samples (0.1%)</title><rect x="929.68" y="116" width="0.97" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>poll: 7160 samples (7.4%)</title><rect x="930.65" y="116" width="89.08" height="15" fill="hsl(18,80%,62%)"/>
+<text x="932.65" y="127">poll</text>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, void (raft::RaftNode::*)(), raft::RaftNode*&gt;&gt;(void*): 7243 samples (7.5%)</title><rect x="1019.78" y="68" width="90.11" height="15" fill="hsl(35,80%,62%)"/>
+<text x="1021.78" y="79">std::__thre..</text>
+</g>
+<g><title>raft::RaftNode::DrivingLoop(): 7243 samples (7.5%)</title><rect x="1019.78" y="84" width="90.11" height="15" fill="hsl(24,80%,62%)"/>
+<text x="1021.78" y="95">raft::RaftN..</text>
+</g>
+<g><title>std::mutex::lock(): 66 samples (0.1%)</title><rect x="1019.91" y="100" width="0.82" height="15" fill="hsl(15,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_slow: 65 samples (0.1%)</title><rect x="1019.91" y="116" width="0.81" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_mutex_firstfit_lock_wait: 65 samples (0.1%)</title><rect x="1019.91" y="132" width="0.81" height="15" fill="hsl(14,80%,62%)"/>
+</g>
+<g><title>__psynch_mutexwait: 65 samples (0.1%)</title><rect x="1019.91" y="148" width="0.81" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>std::this_thread::sleep_for(std::chrono::duration&lt;long long, std::ratio&lt;1l, 1000000000l&gt;&gt; const&amp;): 7165 samples (7.4%)</title><rect x="1020.75" y="100" width="89.14" height="15" fill="hsl(29,80%,62%)"/>
+<text x="1022.75" y="111">std::this_t..</text>
+</g>
+<g><title>nanosleep: 7153 samples (7.4%)</title><rect x="1020.75" y="116" width="88.99" height="15" fill="hsl(31,80%,62%)"/>
+<text x="1022.75" y="127">nanosleep</text>
+</g>
+<g><title>__semwait_signal: 7101 samples (7.4%)</title><rect x="1020.75" y="132" width="88.34" height="15" fill="hsl(48,80%,62%)"/>
+<text x="1022.75" y="143">__semwait_s..</text>
+</g>
+<g><title>clock_get_time: 52 samples (0.1%)</title><rect x="1109.09" y="132" width="0.65" height="15" fill="hsl(30,80%,62%)"/>
+</g>
+<g><title>mach_msg2_internal: 52 samples (0.1%)</title><rect x="1109.09" y="148" width="0.65" height="15" fill="hsl(10,80%,62%)"/>
+</g>
+<g><title>mach_msg2_trap: 52 samples (0.1%)</title><rect x="1109.09" y="164" width="0.65" height="15" fill="hsl(48,80%,62%)"/>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, void (raft::RaftTransport::*)(), raft::RaftTransport*&gt;&gt;(void*): 7243 samples (7.5%)</title><rect x="1109.89" y="68" width="90.11" height="15" fill="hsl(36,80%,62%)"/>
+<text x="1111.89" y="79">std::__thre..</text>
+</g>
+<g><title>raft::RaftTransport::AcceptLoop(): 7243 samples (7.5%)</title><rect x="1109.89" y="84" width="90.11" height="15" fill="hsl(27,80%,62%)"/>
+<text x="1111.89" y="95">raft::RaftT..</text>
+</g>
+<g><title>net::AcceptStopper::Accept(int): 7243 samples (7.5%)</title><rect x="1109.89" y="100" width="90.11" height="15" fill="hsl(18,80%,62%)"/>
+<text x="1111.89" y="111">net::Accept..</text>
+</g>
+<g><title>poll: 7243 samples (7.5%)</title><rect x="1109.89" y="116" width="90.11" height="15" fill="hsl(18,80%,62%)"/>
+<text x="1111.89" y="127">poll</text>
+</g>
+</svg>

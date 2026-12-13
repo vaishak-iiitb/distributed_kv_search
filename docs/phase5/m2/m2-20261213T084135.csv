@@ -1,0 +1,40 @@
+label,commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,fsyncs_per_write,appends_per_write,entries_per_append,rejected_per_write
+raft3 r0 t8,a89eaad,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,1,1,63826,0,6382,1208,1843,3519,13891,34340,on,2.72,5.20,1.00,1.53
+raft3 r0 t32,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,1,1,57043,0,5704,5365,7723,14350,28489,32445,on,2.92,5.74,1.00,1.83
+raft3 r0 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,1,1,25187,0,2518,12080,17757,27306,45086,51833,on,2.91,5.92,1.00,2.00
+raft3 r0 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,1,1,64594,0,6459,4782,7308,14237,23744,34383,off,2.86,5.61,1.00,1.78
+raft3 r50 t32,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,1,1,76431,0,7643,3906,7238,13899,37361,49144,on,2.95,6.30,1.00,1.00
+raft3 r50 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,1,1,36487,0,3648,10009,21687,31822,87464,109417,on,2.89,7.50,1.00,2.00
+raft3 r50 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,1,1,84181,0,8418,3600,6232,12019,36169,53728,off,2.96,6.28,1.00,1.01
+sharded r0 t32,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,1,1,44361,0,4436,996,24601,41963,161838,218642,on,3.00,3.96,1.00,0.65
+sharded r0 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,1,1,27095,0,2709,1093,37547,118171,203796,241396,on,3.00,3.99,1.00,0.75
+sharded r0 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,1,1,52336,0,5233,826,20185,51252,90082,224392,off,2.99,4.06,1.00,0.76
+sharded r50 t32,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,1,1,80588,0,8058,2159,10663,19378,46677,99195,on,3.01,5.47,1.00,0.41
+sharded r50 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,1,1,55181,0,5518,1288,28100,42635,86004,157321,on,2.99,5.74,1.00,0.75
+sharded r50 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,1,1,53399,0,5339,2484,19368,48098,120034,423883,off,2.98,5.45,1.00,0.49
+raft3 r0 t8,a89eaad,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,2,2,40799,0,4079,1777,3266,7621,18087,36834,on,2.75,5.28,1.00,1.57
+raft3 r0 t32,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,2,2,42393,0,4239,7088,12107,24768,65849,84279,on,2.74,5.27,1.00,1.57
+raft3 r0 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,2,2,17443,0,1744,16166,29254,53879,91603,108260,on,2.94,5.96,1.00,2.00
+raft3 r0 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,2,2,22131,0,2213,8414,33878,128000,505860,597087,off,2.92,5.63,1.00,1.73
+raft3 r50 t32,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,2,2,48149,0,4814,6068,12024,25480,56868,82815,on,2.93,6.29,1.00,1.00
+raft3 r50 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,2,2,17997,0,1799,11970,46935,119706,291387,342274,on,3.02,7.68,1.00,2.00
+raft3 r50 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,2,2,36470,0,3647,6374,23229,47962,140295,207529,off,2.96,6.27,1.00,1.01
+sharded r0 t32,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,2,2,47058,0,4705,1072,21638,41526,82465,156085,on,3.01,4.00,1.00,0.66
+sharded r0 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,2,2,36189,0,3618,875,26995,42045,146060,180881,on,3.01,3.95,1.00,0.75
+sharded r0 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,2,2,42718,0,4271,721,23060,65497,270907,954155,off,3.03,4.17,1.00,0.82
+sharded r50 t32,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,2,2,94118,0,9411,1844,9451,17853,50161,93948,on,3.00,5.27,1.00,0.28
+sharded r50 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,2,2,68795,0,6879,1031,21965,31311,72527,150847,on,3.00,5.78,1.00,0.76
+sharded r50 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,2,2,102831,0,10283,2078,6672,10657,49051,84312,off,2.94,5.83,1.00,0.73
+raft3 r0 t8,a89eaad,"Apple M1",8,release,raft3,r0,uniform,8,10,2,10000,100,3,3,71385,0,7138,1136,1560,1996,11472,27831,on,2.77,5.31,1.00,1.58
+raft3 r0 t32,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,3,3,64547,0,6454,4869,6819,11756,29652,41846,on,2.86,5.62,1.00,1.77
+raft3 r0 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,3,3,19170,0,1917,13140,45852,58524,96115,109826,on,3.07,6.09,1.00,2.00
+raft3 r0 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r0,uniform,32,10,2,10000,100,3,3,16970,0,1697,16508,33501,67450,199577,206991,off,2.89,5.61,1.00,1.74
+raft3 r50 t32,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,3,3,18590,0,1859,13663,38947,94537,157020,197929,on,2.94,6.29,1.00,1.01
+raft3 r50 t32 pool64,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,3,3,27600,0,2760,9775,29802,91785,148349,170490,on,3.02,7.67,1.00,2.00
+raft3 r50 t32 nofsync,a89eaad,"Apple M1",8,release,raft3,r50,uniform,32,10,2,10000,100,3,3,69703,0,6970,3781,9855,23634,63840,95963,off,2.97,6.28,1.00,1.01
+sharded r0 t32,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,3,3,42421,0,4242,704,12642,21783,58013,113294,on,3.01,4.02,1.00,0.67
+sharded r0 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,3,3,40170,0,4017,741,25509,51279,124443,151928,on,2.98,3.95,1.00,0.77
+sharded r0 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r0,uniform,32,10,2,10000,100,3,3,67376,0,6737,536,13996,51479,137640,248893,off,2.98,3.97,1.00,0.70
+sharded r50 t32,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,3,3,92647,0,9264,1726,9893,24902,69210,140696,on,3.00,5.35,1.00,0.36
+sharded r50 t32 pool64,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,3,3,57073,0,5707,1045,25050,52464,148587,319018,on,2.97,5.71,1.00,0.77
+sharded r50 t32 nofsync,a89eaad,"Apple M1",8,release,sharded,r50,uniform,32,10,2,10000,100,3,3,91804,0,9180,1290,10387,28409,68560,122463,off,2.98,5.37,1.00,0.44

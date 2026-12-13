@@ -1,0 +1,24 @@
+kv_bench 1 processes 68%
+kv_shard_server 9 processes 222%
+kv_metadata_server 3 processes 0%
+--
+kv_bench 1 processes 87%
+kv_shard_server 9 processes 277%
+kv_metadata_server 3 processes 0%
+--
+kv_bench 1 processes 97%
+kv_shard_server 9 processes 292%
+kv_metadata_server 3 processes 0%
+--
+kv_bench 1 processes 73%
+kv_shard_server 9 processes 228%
+kv_metadata_server 3 processes 0%
+--
+kv_bench 1 processes 86%
+kv_shard_server 9 processes 249%
+kv_metadata_server 3 processes 0%
+--
+average CPU% (100 = one core):
+  kv_bench 82%
+  kv_shard_server 254%
+  kv_metadata_server 0%

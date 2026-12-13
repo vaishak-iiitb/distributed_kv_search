@@ -1,0 +1,18 @@
+kv_bench 1 processes 76%
+kv_metadata_server 3 processes 271%
+--
+kv_bench 1 processes 54%
+kv_metadata_server 3 processes 202%
+--
+kv_bench 1 processes 56%
+kv_metadata_server 3 processes 249%
+--
+kv_bench 1 processes 66%
+kv_metadata_server 3 processes 259%
+--
+kv_bench 1 processes 67%
+kv_metadata_server 3 processes 252%
+--
+average CPU% (100 = one core):
+  kv_bench 64%
+  kv_metadata_server 247%

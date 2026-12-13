@@ -1,0 +1,2 @@
+commit,machine,cpus,build,config,workload,dist,threads,seconds,warmup,keys,value_size,seed,run,ops,errors,ops_per_sec,p50_us,p95_us,p99_us,p999_us,max_us,fsync,fsyncs_per_write,appends_per_write,entries_per_append
+df17be4,"Apple M1",8,release,sharded,r50,uniform,32,12,2,10000,100,1,1,119777,0,9981,1707,8494,17058,86985,146302,on,3.00,5.33,1.00

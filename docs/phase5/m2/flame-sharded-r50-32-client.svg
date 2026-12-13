@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="224" font-family="monospace" font-size="11">
+<text x="4" y="12">ALL-kv_bench (67584 samples; hover for names)</text>
+<g><title>thread: 67584 samples (100.0%)</title><rect x="0.00" y="20" width="1200.00" height="15" fill="hsl(18,80%,62%)"/>
+<text x="2.00" y="31">thread</text>
+</g>
+<g><title>start: 2048 samples (3.0%)</title><rect x="0.00" y="36" width="36.36" height="15" fill="hsl(26,80%,62%)"/>
+</g>
+<g><title>main: 2048 samples (3.0%)</title><rect x="0.00" y="52" width="36.36" height="15" fill="hsl(31,80%,62%)"/>
+</g>
+<g><title>std::thread::join(): 2048 samples (3.0%)</title><rect x="0.00" y="68" width="36.36" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>_pthread_join: 2048 samples (3.0%)</title><rect x="0.00" y="84" width="36.36" height="15" fill="hsl(24,80%,62%)"/>
+</g>
+<g><title>__ulock_wait: 2048 samples (3.0%)</title><rect x="0.00" y="100" width="36.36" height="15" fill="hsl(25,80%,62%)"/>
+</g>
+<g><title>thread_start: 65536 samples (97.0%)</title><rect x="36.36" y="36" width="1163.64" height="15" fill="hsl(47,80%,62%)"/>
+<text x="38.36" y="47">thread_start</text>
+</g>
+<g><title>_pthread_start: 65536 samples (97.0%)</title><rect x="36.36" y="52" width="1163.64" height="15" fill="hsl(21,80%,62%)"/>
+<text x="38.36" y="63">_pthread_start</text>
+</g>
+<g><title>std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, main::$_1&gt;&gt;(void*): 65536 samples (97.0%)</title><rect x="36.36" y="68" width="1163.64" height="15" fill="hsl(48,80%,62%)"/>
+<text x="38.36" y="79">std::__thread_proxy[abi:nqe210106]&lt;std::tuple&lt;std::unique_ptr&lt;std::__thread_struct&gt;, main::$_1&gt;&gt;(void*)</text>
+</g>
+<g><title>std::__function::__func&lt;(anonymous namespace)::ShardedBackend::MakeClient(int)::&#x27;lambda&#x27;(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;), bool (std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;)&gt;::operator()(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 24447 samples (36.2%)</title><rect x="36.58" y="84" width="434.07" height="15" fill="hsl(15,80%,62%)"/>
+<text x="38.58" y="95">std::__function::__func&lt;(anonymous namespace)::ShardedBackend::..</text>
+</g>
+<g><title>sharding::ClientRouter::Put(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 24447 samples (36.2%)</title><rect x="36.58" y="100" width="434.07" height="15" fill="hsl(32,80%,62%)"/>
+<text x="38.58" y="111">sharding::ClientRouter::Put(std::basic_string&lt;char&gt; const&amp;, std..</text>
+</g>
+<g><title>sharding::ClientRouter::Route(std::basic_string&lt;char&gt; const&amp;, std::function&lt;sharding::RaftGroupClient::Result (sharding::RaftGroupClient&amp;)&gt; const&amp;): 24447 samples (36.2%)</title><rect x="36.58" y="116" width="434.07" height="15" fill="hsl(37,80%,62%)"/>
+<text x="38.58" y="127">sharding::ClientRouter::Route(std::basic_string&lt;char&gt; const&amp;, s..</text>
+</g>
+<g><title>sharding::RaftGroupClient::Put(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt; const&amp;): 24442 samples (36.2%)</title><rect x="36.61" y="132" width="433.98" height="15" fill="hsl(22,80%,62%)"/>
+<text x="38.61" y="143">sharding::RaftGroupClient::Put(std::basic_string&lt;char&gt; const&amp;, ..</text>
+</g>
+<g><title>sharding::RaftGroupClient::SendWrite(std::basic_string&lt;char&gt; const&amp;): 24429 samples (36.1%)</title><rect x="36.67" y="148" width="433.75" height="15" fill="hsl(25,80%,62%)"/>
+<text x="38.67" y="159">sharding::RaftGroupClient::SendWrite(std::basic_string&lt;char&gt; co..</text>
+</g>
+<g><title>net::LineClient::RoundTrip(std::basic_string&lt;char&gt; const&amp;, int, std::basic_string&lt;char&gt; const&amp;, int): 24424 samples (36.1%)</title><rect x="36.67" y="164" width="433.66" height="15" fill="hsl(46,80%,62%)"/>
+<text x="38.67" y="175">net::LineClient::RoundTrip(std::basic_string&lt;char&gt; const&amp;, int,..</text>
+</g>
+<g><title>__connect: 303 samples (0.4%)</title><rect x="36.68" y="180" width="5.38" height="15" fill="hsl(32,80%,62%)"/>
+</g>
+<g><title>__sendto: 102 samples (0.2%)</title><rect x="42.33" y="180" width="1.81" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>close: 122 samples (0.2%)</title><rect x="44.26" y="180" width="2.17" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>fcntl: 19 samples (0.0%)</title><rect x="46.43" y="180" width="0.34" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>__fcntl: 19 samples (0.0%)</title><rect x="46.43" y="196" width="0.34" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>poll: 23759 samples (35.2%)</title><rect x="46.91" y="180" width="421.86" height="15" fill="hsl(38,80%,62%)"/>
+<text x="48.91" y="191">poll</text>
+</g>
+<g><title>socket: 71 samples (0.1%)</title><rect x="468.95" y="180" width="1.26" height="15" fill="hsl(19,80%,62%)"/>
+</g>
+<g><title>std::__function::__func&lt;(anonymous namespace)::ShardedBackend::MakeClient(int)::&#x27;lambda&#x27;(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt;*), bool (std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt;*)&gt;::operator()(std::basic_string&lt;char&gt; const&amp;, std::basic_string&lt;char&gt;*&amp;&amp;): 41070 samples (60.8%)</title><rect x="470.65" y="84" width="729.23" height="15" fill="hsl(36,80%,62%)"/>
+<text x="472.65" y="95">std::__function::__func&lt;(anonymous namespace)::ShardedBackend::MakeClient(int)::&#x27;lambda&#x27;(std::basic_string&lt;c..</text>
+</g>
+<g><title>sharding::ClientRouter::Get(std::basic_string&lt;char&gt; const&amp;): 41069 samples (60.8%)</title><rect x="470.65" y="100" width="729.21" height="15" fill="hsl(13,80%,62%)"/>
+<text x="472.65" y="111">sharding::ClientRouter::Get(std::basic_string&lt;char&gt; const&amp;)</text>
+</g>
+<g><title>sharding::ClientRouter::Route(std::basic_string&lt;char&gt; const&amp;, std::function&lt;sharding::RaftGroupClient::Result (sharding::RaftGroupClient&amp;)&gt; const&amp;): 41067 samples (60.8%)</title><rect x="470.65" y="116" width="729.17" height="15" fill="hsl(37,80%,62%)"/>
+<text x="472.65" y="127">sharding::ClientRouter::Route(std::basic_string&lt;char&gt; const&amp;, std::function&lt;sharding::RaftGroupClient::Resul..</text>
+</g>
+<g><title>sharding::RaftGroupClient::Get(std::basic_string&lt;char&gt; const&amp;): 41065 samples (60.8%)</title><rect x="470.67" y="132" width="729.14" height="15" fill="hsl(48,80%,62%)"/>
+<text x="472.67" y="143">sharding::RaftGroupClient::Get(std::basic_string&lt;char&gt; const&amp;)</text>
+</g>
+<g><title>net::LineClient::RoundTrip(std::basic_string&lt;char&gt; const&amp;, int, std::basic_string&lt;char&gt; const&amp;, int): 41052 samples (60.7%)</title><rect x="470.76" y="148" width="728.91" height="15" fill="hsl(46,80%,62%)"/>
+<text x="472.76" y="159">net::LineClient::RoundTrip(std::basic_string&lt;char&gt; const&amp;, int, std::basic_string&lt;char&gt; const&amp;, int)</text>
+</g>
+<g><title>__connect: 651 samples (1.0%)</title><rect x="470.79" y="164" width="11.56" height="15" fill="hsl(32,80%,62%)"/>
+</g>
+<g><title>__recvfrom: 28 samples (0.0%)</title><rect x="482.35" y="164" width="0.50" height="15" fill="hsl(38,80%,62%)"/>
+</g>
+<g><title>__sendto: 270 samples (0.4%)</title><rect x="482.85" y="164" width="4.79" height="15" fill="hsl(37,80%,62%)"/>
+</g>
+<g><title>close: 221 samples (0.3%)</title><rect x="487.66" y="164" width="3.92" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>fcntl: 21 samples (0.0%)</title><rect x="491.58" y="164" width="0.37" height="15" fill="hsl(36,80%,62%)"/>
+</g>
+<g><title>__fcntl: 21 samples (0.0%)</title><rect x="491.58" y="180" width="0.37" height="15" fill="hsl(17,80%,62%)"/>
+</g>
+<g><title>getsockopt: 30 samples (0.0%)</title><rect x="491.96" y="164" width="0.53" height="15" fill="hsl(47,80%,62%)"/>
+</g>
+<g><title>poll: 39623 samples (58.6%)</title><rect x="492.61" y="164" width="703.53" height="15" fill="hsl(38,80%,62%)"/>
+<text x="494.61" y="175">poll</text>
+</g>
+<g><title>setsockopt: 30 samples (0.0%)</title><rect x="1196.16" y="164" width="0.53" height="15" fill="hsl(30,80%,62%)"/>
+</g>
+<g><title>socket: 150 samples (0.2%)</title><rect x="1196.70" y="164" width="2.66" height="15" fill="hsl(19,80%,62%)"/>
+</g>
+</svg>
