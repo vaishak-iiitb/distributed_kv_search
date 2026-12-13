@@ -203,6 +203,17 @@ private:
     std::atomic<bool> running_{false};
     std::thread driving_thread_;
     TimePoint last_heartbeat_sent_;
+    // Phase 5 (M3c follow-up). Per peer: its match_index the last time a
+    // heartbeat looked, and since when it has stayed there. A peer with a
+    // request in flight whose match_index has not moved for
+    // 2 * heartbeat_interval gets the batch again in its heartbeat (the
+    // request or its reply was presumably lost); otherwise the heartbeat
+    // carries no entries. Guarded by node_mutex_.
+    struct PeerProgress {
+        LogIndex match = 0;
+        TimePoint since;
+    };
+    std::map<NodeId, PeerProgress> peer_progress_;
 
     // Clock skew (test only): this node's view of "now" for its timers.
     TimePoint LocalNow() const;

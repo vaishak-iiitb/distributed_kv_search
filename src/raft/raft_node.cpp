@@ -171,7 +171,30 @@ AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
     req.leader_commit = state.commit_index;
 
     const auto it = state.next_index.find(peer);
-    if (it != state.next_index.end()) {
+    const auto m = state.match_index.find(peer);
+    if (it != state.next_index.end() && m != state.match_index.end() &&
+        state.in_flight.count(peer) > 0) {
+        // M3c follow-up: a request with entries is in flight to this peer.
+        // Resending that batch in every heartbeat sent each entry 1.5x on
+        // its own under F_FULLFSYNC, and up to 7-8x together with
+        // overlapping batches (docs/phase5/throughput.md).
+        // Resend only once the peer has made no progress for two heartbeat
+        // intervals; until then, an empty heartbeat at what it is known to
+        // hold (it keeps the leader's authority and commit index flowing).
+        const TimePoint now = LocalNow();
+        PeerProgress& p = peer_progress_[peer];
+        if (p.match != m->second || p.since == TimePoint{}) {
+            p.match = m->second;
+            p.since = now;
+        }
+        if (now - p.since >= 2 * config_.heartbeat_interval) {
+            p.since = now;  // the next resend, if needed, after another wait
+            req = build_append_entries(state, it->second);
+        } else {
+            req.prev_log_index = m->second;
+            req.prev_log_term = state.log.term_at(m->second);
+        }
+    } else if (it != state.next_index.end()) {
         // M3c: a batch from next_index, the same one the core would send.
         req = build_append_entries(state, it->second);
     } else {

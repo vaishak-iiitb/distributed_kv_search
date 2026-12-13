@@ -62,13 +62,22 @@ struct RaftState {
     // Phase 5 (M3c, batching). A leader keeps at most one AppendEntries
     // that carries entries outstanding per peer: a peer is in `in_flight`
     // from when such a request is sent until a reply that answers it (a
-    // failure, or a success that advances match_index). Entries proposed
+    // failure, or a success that advances match_index to at least
+    // in_flight_end). Entries proposed
     // meanwhile wait and go out together in the next request, up to
     // max_batch_entries entries and max_batch_bytes of commands (always at
     // least one entry). A request or reply that is lost leaves the peer in
-    // `in_flight`; the next heartbeat carries a batch, and its reply resumes
-    // sending. Cleared when the node becomes leader.
+    // `in_flight`; once the peer's match_index has not moved for two
+    // heartbeat intervals, a heartbeat carries the batch again
+    // (RaftNode::BuildHeartbeatFor), and its reply resumes sending. Cleared
+    // when the node becomes leader.
     std::set<NodeId> in_flight;
+    // The last index the request in flight to each peer carries. An ack that
+    // advances match_index but stays below it answers an earlier request
+    // (a broadcast entry after an election, a heartbeat resend): it counts
+    // toward commit but does not end the wait, or the next batch would
+    // overlap the one still in flight. No entry = any advancing ack answers.
+    std::map<NodeId, LogIndex> in_flight_end;
     std::size_t max_batch_entries = 64;
     std::size_t max_batch_bytes = 1u << 20;
 };

@@ -160,6 +160,12 @@ void run_concurrent_proposals() {
     CHECK(committed.load() == kThreads * kPerThread);
     CHECK(proposals >= static_cast<std::uint64_t>(kThreads * kPerThread));
     CHECK(fsyncs * 2 < proposals);
+    // Each follower needs every entry once. Heartbeats resending the batch in
+    // flight, and acks of earlier requests starting overlapping batches, sent
+    // 1.5-5.8x that before the M3c follow-up (docs/phase5/throughput.md);
+    // since, 1.00x. The margin covers a few resends after a lost message.
+    const auto entries_sent = L.Counters().entries_sent.load() - entries_before;
+    if (nodes.size() > 1) CHECK(entries_sent * 2 < 3 * (nodes.size() - 1) * proposals);
 
     // Every write on every node. Followers learn of commits from the
     // leader's next AppendEntries, so wait for ALL keys, not one: the last

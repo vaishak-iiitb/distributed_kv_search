@@ -1,0 +1,11 @@
+--- a/src/raft/state_machine.cpp	2026-12-14 01:34:37
++++ b/src/raft/state_machine.cpp	2026-12-14 01:34:37
+@@ -297,7 +297,7 @@
+     const auto end = state.in_flight_end.find(from);
+     const bool answers_in_flight = !resp.success || state.in_flight.count(from) == 0 ||
+                                    end == state.in_flight_end.end() || match >= end->second;
+-    if ((!resp.success || advanced) && answers_in_flight) {
++    if (!resp.success || advanced) {  // MUTATION: a partial ack ends the wait
+         state.in_flight.erase(from);
+         state.in_flight_end.erase(from);
+         if (next <= state.log.last_index()) {

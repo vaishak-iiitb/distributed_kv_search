@@ -93,6 +93,7 @@ void become_leader(RaftState& state, HandleResult& result) {
     state.role = Role::kLeader;
     result.became_leader = true;
     state.in_flight.clear();  // M3c
+    state.in_flight_end.clear();
 
     AppendEntriesRequest heartbeat;
     heartbeat.term = state.current_term;
@@ -290,10 +291,19 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
     //
     // M3c: such a reply also answers the request in flight to this peer, so
     // the next batch (everything from `next`, up to the caps) goes now.
-    if (!resp.success || advanced) {
+    //
+    // M3c follow-up: a success that stops short of the end of the request in
+    // flight answers an earlier one; the request in flight is still out.
+    const auto end = state.in_flight_end.find(from);
+    const bool answers_in_flight = !resp.success || state.in_flight.count(from) == 0 ||
+                                   end == state.in_flight_end.end() || match >= end->second;
+    if ((!resp.success || advanced) && answers_in_flight) {
         state.in_flight.erase(from);
+        state.in_flight_end.erase(from);
         if (next <= state.log.last_index()) {
-            result.messages.push_back(Outgoing{from, build_append_entries(state, next)});
+            AppendEntriesRequest req = build_append_entries(state, next);
+            state.in_flight_end[from] = req.prev_log_index + req.entries.size();
+            result.messages.push_back(Outgoing{from, std::move(req)});
             state.in_flight.insert(from);
         }
     }
@@ -377,7 +387,9 @@ ProposeResult propose(RaftState& state, std::string command) {
     if (every_peer_known) {
         for (const auto& [peer, next] : state.next_index) {
             if (state.in_flight.count(peer) > 0 || next > new_index) continue;
-            result.to_send.messages.push_back(Outgoing{peer, build_append_entries(state, next)});
+            AppendEntriesRequest req = build_append_entries(state, next);
+            state.in_flight_end[peer] = req.prev_log_index + req.entries.size();
+            result.to_send.messages.push_back(Outgoing{peer, std::move(req)});
             state.in_flight.insert(peer);
         }
     } else {

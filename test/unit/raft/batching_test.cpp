@@ -174,6 +174,56 @@ void test_stale_ack_does_not_clear_in_flight() {
     CHECK(s.in_flight.count(1) == 1);
 }
 
+// M3c follow-up. An ack that advances match_index but stops short of the end
+// of the request in flight answers some earlier request (a broadcast entry
+// sent right after the election, or a heartbeat resend). The request in
+// flight is still outstanding, so nothing is sent. Before the fix this sent
+// a batch from match+1 that overlapped the one in flight; from then on two
+// requests stayed in flight, every older ack started another overlapping
+// one, and group_commit_test sent 2.3-3.7x the entries needed in about one
+// run in three (docs/phase5/throughput.md).
+void test_partial_ack_does_not_resend_the_batch_in_flight() {
+    RaftState s = MakeLeader(10);
+    s.next_index[1] = 1;
+    s.match_index[1] = 0;
+    s.next_index[2] = 11;
+    s.match_index[2] = 10;
+    s.in_flight.insert(2);
+    const ProposeResult p = propose(s, "e11");  // to 1: entries 1..11
+    CHECK(AppendsTo(p.to_send.messages, 1).size() == 1);
+    CHECK(s.in_flight.count(1) == 1);
+    (void)propose(s, "e12");  // waits for 1's answer
+
+    HandleResult r = handle(s, 1, Ack(true, 5), 3);  // an earlier request's answer
+    CHECK(AppendsTo(r.messages, 1).empty());
+    CHECK(s.in_flight.count(1) == 1);
+    CHECK(s.match_index[1] == 5);  // the ack still counts toward commit
+
+    r = handle(s, 1, Ack(true, 11), 3);  // the answer to 1..11
+    const auto to1 = AppendsTo(r.messages, 1);
+    CHECK(to1.size() == 1);
+    if (to1.size() == 1) {
+        CHECK(to1[0]->prev_log_index == 11);
+        CHECK(to1[0]->entries.size() == 1);  // just e12
+    }
+    CHECK(s.in_flight.count(1) == 1);
+}
+
+void test_failure_still_resends_while_a_request_is_in_flight() {
+    RaftState s = MakeLeader(10);
+    s.next_index[1] = 6;
+    s.match_index[1] = 0;
+    s.next_index[2] = 11;
+    s.match_index[2] = 10;
+    s.in_flight.insert(2);
+    (void)propose(s, "e11");  // to 1: entries 6..11
+    const HandleResult r = handle(s, 1, Ack(false, 0), 3);
+    const auto to1 = AppendsTo(r.messages, 1);
+    CHECK(to1.size() == 1);
+    if (to1.size() == 1) CHECK(to1[0]->prev_log_index == 4);  // backtracked to 5
+    CHECK(s.in_flight.count(1) == 1);
+}
+
 void test_new_leader_starts_with_nothing_in_flight() {
     FakeCluster cluster(3, /*seed=*/71);
     cluster.node(0).in_flight.insert(1);  // left over from some earlier term
@@ -255,6 +305,8 @@ int main() {
     test_answer_sends_everything_proposed_meanwhile_in_one_batch();
     test_answer_with_nothing_left_clears_in_flight();
     test_stale_ack_does_not_clear_in_flight();
+    test_partial_ack_does_not_resend_the_batch_in_flight();
+    test_failure_still_resends_while_a_request_is_in_flight();
     test_new_leader_starts_with_nothing_in_flight();
     test_random_runs_with_loss_converge();
     if (g_failures == 0) {

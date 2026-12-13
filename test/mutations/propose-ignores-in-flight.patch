@@ -1,11 +1,11 @@
---- a/src/raft/state_machine.cpp	2026-12-13 15:37:00
-+++ b/src/raft/state_machine.cpp	2026-12-13 15:37:00
-@@ -376,7 +376,7 @@
+--- a/src/raft/state_machine.cpp	2026-12-14 01:34:37
++++ b/src/raft/state_machine.cpp	2026-12-14 01:34:37
+@@ -386,7 +386,7 @@
          state.known_cluster_size > 0 && state.next_index.size() + 1 >= state.known_cluster_size;
      if (every_peer_known) {
          for (const auto& [peer, next] : state.next_index) {
 -            if (state.in_flight.count(peer) > 0 || next > new_index) continue;
 +            if (next > new_index) continue;  // MUTATION: ignores the request in flight
-             result.to_send.messages.push_back(Outgoing{peer, build_append_entries(state, next)});
-             state.in_flight.insert(peer);
-         }
+             AppendEntriesRequest req = build_append_entries(state, next);
+             state.in_flight_end[peer] = req.prev_log_index + req.entries.size();
+             result.to_send.messages.push_back(Outgoing{peer, std::move(req)});

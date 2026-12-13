@@ -431,17 +431,13 @@ Medians of 5 runs, Phase 4 → now:
   shown to be faster than one group on one 8-core machine. This is still
   STATUS limitation #6, for M11.
 
-## Follow-up found in M4: heartbeats resend batches already in flight
+## Follow-up found in M4: entries sent more than once
 
 With M4's slower syncs, `group_commit_test`'s 3-node leader sent about
-28,900 entries for 1,600 proposals under `F_FULLFSYNC`: 9 times the 3,200
-that two followers need. With plain fsync it sent 4,700–18,700 over 20
-runs, so even then up to 5.8 times what they need. The cause is M3c's loss
-recovery. A heartbeat to a peer with a request in flight carries a batch
-from `next_index`, which is the batch already in flight. When follower
-syncs are slow, most heartbeats fall inside that window. Followers skip
-the entries they already have, so the cost is network and decoding, not
-syncs.
+28,900 entries for 1,600 proposals under `F_FULLFSYNC`. That is 9 times the
+3,200 the two followers need. With plain fsync it sent 4,700–18,700 over 20
+runs, up to 5.8 times what they need. Followers skip the entries they
+already have, so the waste is network and decoding, not follower syncs.
 
 Leader fsyncs per proposal, 20 runs with plain fsync: 16 runs between
 0.14 and 0.19, and 4 runs between 0.29 and 0.38, which were also the runs
@@ -451,7 +447,48 @@ and the test's `fsyncs * 2 < proposals` check failed 6 of 20 runs.
 its 2 ms delay knob), so it measures the group-commit logic and not the
 drive. After that it passed 20 of 20.
 
-The fix, not done yet: a heartbeat to a peer with a request in flight
-carries no entries (`prev_log_index` = its `match_index`), unless that
-request has gone unanswered for longer than a timeout, which `RaftNode`
-would track per peer. That keeps loss recovery and drops the resends.
+There were two causes, both from M3c.
+
+1. **Heartbeats.** A heartbeat to a peer with a request in flight carried a
+   batch from `next_index`, which is the batch already in flight. When
+   follower syncs are slow, most heartbeats fall inside that window.
+2. **Acks of earlier requests.** Right after an election, before every
+   peer has answered once, `propose()` broadcasts each entry on its own.
+   Those requests are in flight alongside the first batch. An ack that
+   advanced `match_index` but stopped short of the end of the batch in
+   flight was taken as the answer to that batch, so the leader sent a new
+   batch from `match_index + 1`, overlapping the one in flight. From then
+   on two requests were always in flight. Each older ack started another
+   overlapping batch, and the pipeline never fell back to one request.
+   This is what split the runs in two. Temporary counters showed that
+   heartbeats sent none of the extra entries in a bad run once cause 1 was
+   fixed; every extra entry came from this path.
+
+The fix:
+
+- `RaftNode::BuildHeartbeatFor`: a heartbeat to a peer with a request in
+  flight carries no entries (`prev_log_index` = its `match_index`). If
+  that peer's `match_index` has not moved for two heartbeat intervals, the
+  heartbeat resends the batch, which keeps the recovery from lost messages.
+- `RaftState::in_flight_end`: the last index of the request in flight to
+  each peer. An ack that advances `match_index` but stays below it still
+  counts toward commit, but the leader does not send the next batch.
+  Failures still back off and resend at once.
+
+`group_commit_test` (3 nodes, 1,600 proposals, 3 runs per variant):
+
+| variant | fsync | entries sent | leader fsyncs per proposal |
+|---|---|---|---|
+| neither (282e61b) | `F_FULLFSYNC` | 22,244–26,207 | 0.41–0.47 |
+| heartbeat change only | `F_FULLFSYNC` | 3,200–8,684 | 0.18–0.28 |
+| `in_flight_end` only | `F_FULLFSYNC` | 4,875–5,010 | 0.18–0.19 |
+| both | `F_FULLFSYNC` | 3,200–3,212 (5 runs) | 0.18–0.19 |
+| heartbeat change only | plain, 2 ms delay | 4,704–9,327 in 4 of 8 runs, else 3,200 | 0.12–0.13, or 0.20–0.27 in the runs over 3,200 |
+| `in_flight_end` only | plain, 2 ms delay | 3,519–3,606 (6 runs) | 0.12–0.14 |
+| both | plain, 2 ms delay | 3,200–3,208 (10 runs) | 0.12–0.14 |
+
+The test now checks that the leader sends fewer than 1.5 times the
+entries its followers need. With the `in_flight_end` check removed (mutation
+`partial-ack-resends`), that check failed in 2 of 8 runs.
+`batching_test`'s `test_partial_ack_does_not_resend_the_batch_in_flight`
+catches the same mutation in every run.
