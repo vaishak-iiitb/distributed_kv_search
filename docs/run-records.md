@@ -73,3 +73,9 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 20:21 | 6b51bef | clean | `ctest --test-dir .` | 1 | 1 | 0 | 0x1 | 77 | Linux aarch64 |
 | 2026-12-12 20:23 | 6b51bef | uncommitted changes | `./multi_shard_test .` | 5 | 5 | 0 | 0x5 | 97 | Linux aarch64 |
 | 2026-12-12 20:23 | 6b51bef | uncommitted changes | `./raft_node_cluster_test` | 5 | 5 | 0 | 0x5 | 8 | Linux aarch64 |
+| 2026-12-13 07:39 | 0e667dd | uncommitted changes | `./single_node_test` | 20 | 20 | 0 | 0x20 | 7 | Darwin arm64 |
+| 2026-12-13 07:40 | 0e667dd | uncommitted changes | `./timer_reset_test` | 20 | 20 | 0 | 0x20 | 71 | Darwin arm64 |
+| 2026-12-13 07:42 | 0e667dd | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 123 | Darwin arm64 |
+| 2026-12-13 07:43 | 0e667dd | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 33 | Darwin arm64 |
+| 2026-12-13 07:44 | 11f41be | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 82 | Darwin arm64 |
+| 2026-12-13 07:51 | 28a0811 | uncommitted changes | `./multi_shard_test` | 20 | 20 | 0 | 0x20 | 393 | Darwin arm64 |

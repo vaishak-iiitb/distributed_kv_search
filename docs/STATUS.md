@@ -34,8 +34,9 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
    code reading, idle connections could stall it (untested).
 6. Sharding showed no scaling on one 8-core machine (benchmarks.md); the
    bottleneck was not investigated.
-7. A 1-node group never elects itself; follower election timers reset only
-   on a successful AppendEntries (both below, "Observations").
+7. ~~A 1-node group never elects itself; follower election timers reset only
+   on a successful AppendEntries.~~ Fixed in Phase 5 (M1),
+   [phase5/raft-small-fixes.md](phase5/raft-small-fixes.md).
 8. Chaos tests drop but never delay or reorder messages, inject no disk
    faults, cover single groups only, and did not catch the readindex-off
    mutant ([chaos.md](chaos.md)).
@@ -109,7 +110,8 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   any AppendEntries from the current leader. A follower whose log is behind
   can therefore start an election while the leader is still backing up
   `next_index`. Liveness only; left as is (no unrelated Raft changes). Found
-  while building `read_barrier_test`.
+  while building `read_barrier_test`. **Fixed in Phase 5 (M1b)**,
+  [phase5/raft-small-fixes.md](phase5/raft-small-fixes.md).
 - `LineClient` uses one TCP connection per request, so each request leaves
   one ephemeral port in TIME_WAIT for 30 s on macOS. A single client
   process tops out at about 540 new connections per second before
@@ -131,7 +133,8 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
   (`state_machine.cpp`), and a lone candidate receives none. Every
   deployment here has 3 or 5 nodes, so this is a liveness gap for a
   configuration nobody uses. Not changed (`state_machine.cpp` stays
-  minimal). Found while writing `clock_skew_test`.
+  minimal). Found while writing `clock_skew_test`. **Fixed in Phase 5
+  (M1a)**, [phase5/raft-small-fixes.md](phase5/raft-small-fixes.md).
 
 ## What this means for the work order (written at Step 0)
 
