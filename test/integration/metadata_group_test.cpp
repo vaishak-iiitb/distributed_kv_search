@@ -101,6 +101,16 @@ public:
         return WaitUntil([&] { return Leader().has_value(); }, std::chrono::milliseconds(3000));
     }
 
+    // The leader seen by the same check that found one. Calling Leader()
+    // again after WaitForLeader() is check-then-act: a new election can
+    // finish in between (seen once on a 2-vCPU CI runner, where the second
+    // call found no leader; docs/phase5/ci.md).
+    std::optional<std::size_t> WaitForLeaderId() {
+        std::optional<std::size_t> found;
+        WaitUntil([&] { return (found = Leader()).has_value(); }, std::chrono::milliseconds(3000));
+        return found;
+    }
+
     // "Crash" a node: its client port and its Raft participation both stop.
     void Kill(std::size_t i) {
         servers_[i]->Stop();
@@ -202,8 +212,7 @@ void test_publish_fetch_and_replication() {
 void test_client_that_contacts_a_follower_first_still_succeeds() {
     Group group("meta_test_redirect", 19200, 19300);
     CHECK(group.AllStarted());
-    CHECK(group.WaitForLeader());
-    const auto leader = group.Leader();
+    const auto leader = group.WaitForLeaderId();
     CHECK(leader.has_value());
     if (!leader) return;
 
@@ -220,8 +229,7 @@ void test_client_that_contacts_a_follower_first_still_succeeds() {
 void test_publish_survives_leader_loss() {
     Group group("meta_test_failover", 19400, 19500);
     CHECK(group.AllStarted());
-    CHECK(group.WaitForLeader());
-    const auto first_leader = group.Leader();
+    const auto first_leader = group.WaitForLeaderId();
     CHECK(first_leader.has_value());
     if (!first_leader) return;
 
@@ -402,8 +410,7 @@ void test_threads_sharing_one_client_lose_no_writes() {
 void test_one_client_id_with_concurrent_requests_can_lose_writes() {
     Group group("meta_test_same_id", 36200, 36210);
     CHECK(group.AllStarted());
-    CHECK(group.WaitForLeader());
-    const auto leader = group.Leader();
+    const auto leader = group.WaitForLeaderId();
     CHECK(leader.has_value());
     if (!leader) return;
     const sharding::Endpoint target = group.EndpointsStartingAt(*leader).front();
