@@ -163,4 +163,6 @@ Mutations (`test/mutations/`, results in `docs/mutations.md`):
 |---|---|---|
 | `snapshot-drops-dedup` | restart does not restore the dedup table | `log_growth_test` case 2 |
 | `restore-keeps-short-log` | restart keeps a log that ends before the snapshot | `log_growth_test` case 4 |
-| `snapshot-off-by-one` | the snapshot claims `last_applied + 1` | see `docs/mutations.md` |
+| `snapshot-off-by-one` | the snapshot claims `last_applied + 1` | `log_growth_test` |
+
+Each was killed in 3 of 3 runs.

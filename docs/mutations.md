@@ -104,3 +104,6 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 19:53 | fe1fa6a | uncommitted changes | `env MUTATION=rewrite-no-dir-sync ./persistence_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-13 20:39 | bb0faf1 | uncommitted changes | `env MUTATION=partial-ack-resends ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-13 20:39 | bb0faf1 | uncommitted changes | `env MUTATION=propose-ignores-in-flight ./batching_test` | 3 | 0 | 3 | 1x3 | 0 | Darwin arm64 |
+| 2026-12-13 21:19 | 4153aec | uncommitted changes | `env MUTATION=snapshot-drops-dedup ./log_growth_test` | 3 | 0 | 3 | 1x3 | 20 | Darwin arm64 |
+| 2026-12-13 21:19 | 4153aec | uncommitted changes | `env MUTATION=restore-keeps-short-log ./log_growth_test` | 3 | 0 | 3 | 1x3 | 20 | Darwin arm64 |
+| 2026-12-13 21:20 | 4153aec | uncommitted changes | `env MUTATION=snapshot-off-by-one ./log_growth_test` | 3 | 0 | 3 | 1x3 | 19 | Darwin arm64 |
