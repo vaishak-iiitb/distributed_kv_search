@@ -14,6 +14,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # Tests listen on fixed ports between 9090 and ~46300. Linux hands out
+      # outgoing (ephemeral) ports from 32768-60999 by default, so a client
+      # socket can already hold a port a later test needs, and that test's
+      # bind fails. Use macOS's range, which no test port falls in.
+      - name: Keep ephemeral ports clear of test ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++
       - name: Build
@@ -27,6 +33,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Tests listen on fixed ports between 9090 and ~46300. Linux hands out
+      # outgoing (ephemeral) ports from 32768-60999 by default, so a client
+      # socket can already hold a port a later test needs, and that test's
+      # bind fails. Use macOS's range, which no test port falls in.
+      - name: Keep ephemeral ports clear of test ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++
@@ -46,6 +58,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Tests listen on fixed ports between 9090 and ~46300. Linux hands out
+      # outgoing (ephemeral) ports from 32768-60999 by default, so a client
+      # socket can already hold a port a later test needs, and that test's
+      # bind fails. Use macOS's range, which no test port falls in.
+      - name: Keep ephemeral ports clear of test ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
       # Kernels with 32 random mmap bits break the TSan runtime's shadow
       # memory layout ("unexpected memory mapping"); 28 is what it supports.
       - name: Allow TSan memory layout

@@ -17,6 +17,12 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      # Tests listen on fixed ports between 9090 and ~46300. Linux hands out
+      # outgoing (ephemeral) ports from 32768-60999 by default, so a client
+      # socket can already hold a port a later test needs, and that test's
+      # bind fails. Use macOS's range, which no test port falls in.
+      - name: Keep ephemeral ports clear of test ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -42,6 +48,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # Tests listen on fixed ports between 9090 and ~46300. Linux hands out
+      # outgoing (ephemeral) ports from 32768-60999 by default, so a client
+      # socket can already hold a port a later test needs, and that test's
+      # bind fails. Use macOS's range, which no test port falls in.
+      - name: Keep ephemeral ports clear of test ports
+        run: sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
       - name: Chaos, both tests, 120 s
         run: scripts/run_chaos.sh "${{ github.event.inputs.seed || '1' }}" 120
       - name: Upload histories
