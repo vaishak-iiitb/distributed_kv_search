@@ -384,3 +384,47 @@ Read from those tables (medians of 3 runs):
 - **Variance is still large**: the fastest run of a cell is up to 1.6× its
   median (raft3 r0 t32: 10,971–18,217). These are medians of 3 runs on a
   laptop, not tight numbers.
+
+## M3 evidence: the full benchmark matrix
+
+`scripts/run_bench.sh 5 10 8` was rerun after M3: 145 runs, 5 per cell, the
+same matrix as Phase 4. [benchmarks.md](../benchmarks.md) and
+`docs/benchmarks.csv` are regenerated from it. Phase 4's CSV (abf8b72) is
+kept as [m3/benchmarks-phase4.csv](m3/benchmarks-phase4.csv), and
+`scripts/bench_compare.py` puts the two side by side, cell by cell:
+[m3/benchmarks-vs-phase4.md](m3/benchmarks-vs-phase4.md).
+
+About the commit: the rows say `0df000c+dirty`, because `kv_bench` reads
+the work tree's state while it runs, and M4 edits started after the
+campaign had begun. The binaries were built at its start, before the first
+M4 file existed, so every run measured 0df000c.
+
+Medians of 5 runs, Phase 4 → now:
+
+- **Every replicated cell is faster**: 1.46× to 3.28×.
+  - Write-heavy cells gain the most: raft3 r0 2.07× and 2.82× (uniform,
+    zipf); raft5 r0 2.74× and 3.21×; sharded r0 2.65× and 2.58×.
+  - Reads gain too: raft3 r100 1.57×, sharded r100 2.13×. Persistent
+    connections help them, and so does ReadIndex no longer waiting behind
+    rejected AppendEntries.
+  - p99 fell in 17 of the 26 replicated cells. It rose in 7 read cells
+    (r100 and r50) by up to 0.7 ms; at r0 it fell in every cell, for
+    example raft5 r0 zipf from 9.5 ms to 3.3 ms.
+- **This run was slower and noisier than Phase 4's, so the gains are not
+  exact.** The cells that M3 does not touch got slower:
+  - `engine`: 0.60× to 0.91× (no Raft, no network).
+  - `inproc-local`: 0.78×.
+  - Their ranges are wide and reach Phase 4's numbers (engine r0 zipf:
+    74,097–156,939 vs Phase 4's median 156,829).
+  - The machine-drift table in benchmarks.md shows whole rounds at 0.83×
+    and 1.22× of the cell means, with single runs as low as 0.56×.
+  - So the machine, not the code, differed between the two campaigns.
+    That would make the Raft gains above understated rather than
+    overstated, but this data cannot show by how much.
+- **fsync off vs on** (raft3 r0): 15,274 vs 9,244 ops/s, but the ranges
+  overlap, so benchmarks.md calls it within noise. The M2 cells show the
+  same direction.
+- **Sharding on one machine**: at 32 threads, sharded vs raft3 is 13,427 vs
+  12,716 ops/s, and the ranges overlap. As in M2, three shards are not
+  shown to be faster than one group on one 8-core machine. This is still
+  STATUS limitation #6, for M11.
