@@ -338,3 +338,8 @@ ThreadSanitizer: no reports on any of the 18 tests in
 `client_server_test`, `test_line_client`, `test_raft_group_client`,
 `test_metadata_client`, `shard_node_test`, `metadata_group_test`,
 `multi_shard_test`.
+- Mutation `line-connection-no-redial` (a reused connection that died is
+  not redialed) is killed 3 of 3 by `test_line_client`
+  ([mutations.md](../mutations.md)). Its first run hung instead of failing:
+  the test's echo server waited for a connection the mutated client never
+  made. The server now gives up after 3 s.

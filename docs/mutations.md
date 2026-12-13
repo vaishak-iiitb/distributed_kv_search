@@ -99,3 +99,4 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 09:54 | 13859c3 | uncommitted changes | `env MUTATION=group-sync-plain-mutex ./group_commit_test` | 3 | 0 | 3 | 1x3 | 34 | Darwin arm64 |
 | 2026-12-13 10:32 | 4387573 | uncommitted changes | `env MUTATION=batch-cap-off-by-one ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-13 10:33 | 4387573 | uncommitted changes | `env MUTATION=propose-ignores-in-flight ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-13 18:15 | 502cb04 | uncommitted changes | `env MUTATION=line-connection-no-redial ./test_line_client` | 3 | 0 | 3 | 1x3 | 10 | Darwin arm64 |
