@@ -124,6 +124,14 @@ Ordered in [throughput.md](throughput.md):
    measured effect is reported separately, since M2 says fsync is not the
    main cost.
 
+### Outcome (after M3)
+
+All three were done (M3b, M3c), plus persistent client connections (M3d).
+The same cells, rerun at c922398: rejected AppendEntries per write 0.00
+in every cell, throughput 1.5-3.8x with fsync on. Sharded against raft3
+is still only 1.0-1.5x on this machine. Tables and details:
+[throughput.md](throughput.md#m3-evidence-the-m2-cells-before-and-after).
+
 ## Limits of this diagnosis
 
 - One machine, loopback network, 3 runs per cell, and large run-to-run

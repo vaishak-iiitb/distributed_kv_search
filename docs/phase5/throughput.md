@@ -343,3 +343,44 @@ ThreadSanitizer: no reports on any of the 18 tests in
   ([mutations.md](../mutations.md)). Its first run hung instead of failing:
   the test's echo server waited for a connection the mutated client never
   made. The server now gives up after 3 s.
+
+## M3 evidence: the M2 cells, before and after
+
+The M2 benchmark cells were run again after M3d with
+`scripts/m2_experiments.sh 3 10`: 3 runs per cell, the same machine, a
+Release build. The tables are generated:
+
+- [m3/m3-vs-m2.md](m3/m3-vs-m2.md), from `scripts/m2_compare.py`. Each
+  cell at a89eaad (the M2 run, before M3b, M3c and M3d) next to the same
+  cell at c922398 (after all three).
+- [m3/m3-results.md](m3/m3-results.md), from `scripts/m2_table.py`. Every
+  cell of the new run, including the `oneshot` cells (a new client
+  connection per request), which the M2 run did not have.
+
+Read from those tables (medians of 3 runs):
+
+- **Rejected AppendEntries per write: 0.00 in every cell.** Before, it was
+  1.0–1.8 for raft3 and 0.4–0.8 for sharded. Entries per AppendEntries rose
+  from 1.00 to 3.5–13.9, and AppendEntries per write fell from 4.0–6.3 to
+  0.15–1.8.
+- **fsyncs per write**, all replicas together: 2.75–3.01 before,
+  0.95–1.90 after.
+- **Throughput with fsync on**: 1.50× to 3.80× (raft3 r0 t8 1.61×, raft3
+  r0 t32 1.95×, raft3 r50 t32 2.88×, sharded r0 t32 3.80×, sharded r50 t32
+  1.50×). p99 fell in every cell, for example sharded r0 t32 from 41.5 ms
+  to 5.8 ms.
+- **Persistent connections on their own** (default cell against its
+  `oneshot` cell, both after M3): 1.2–1.5× the throughput, and p99 3.2 to
+  5.2 times lower in 3 of 4 cells (raft3 r50 t32: 32.4 ms → 6.7 ms).
+- **fsync now shows**: with replication no longer the limit, the
+  `nofsync` cells are faster than the default cells (raft3 r0 t32 16,650
+  vs 11,140 ops/s). In M2 there was no measurable difference. That is
+  expected: disk cost only shows once nothing slower hides it.
+- **Sharding still barely scales on one machine.** Sharded against raft3
+  at t32: 1.5× at r0 (16,876 vs 11,140), 1.0× at r50 (13,926 vs 13,867).
+  Here 3 shards of 3 replicas are 9 server processes on 8 cores, with the
+  client on the same cores. M11 measures this with separate machines or
+  netem.
+- **Variance is still large**: the fastest run of a cell is up to 1.6× its
+  median (raft3 r0 t32: 10,971–18,217). These are medians of 3 runs on a
+  laptop, not tight numbers.
