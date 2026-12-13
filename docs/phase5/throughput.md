@@ -435,7 +435,7 @@ Medians of 5 runs, Phase 4 → now:
 
 With M4's slower syncs, `group_commit_test`'s 3-node leader sent about
 28,900 entries for 1,600 proposals under `F_FULLFSYNC`: 9 times the 3,200
-that two followers need. With plain fsync it sent 4,300–18,700 over 20
+that two followers need. With plain fsync it sent 4,700–18,700 over 20
 runs, so even then up to 5.8 times what they need. The cause is M3c's loss
 recovery. A heartbeat to a peer with a request in flight carries a batch
 from `next_index`, which is the batch already in flight. When follower
