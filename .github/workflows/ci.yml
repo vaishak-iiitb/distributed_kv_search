@@ -61,7 +61,7 @@ jobs:
         run: scripts/run_tsan_tests.sh build
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
