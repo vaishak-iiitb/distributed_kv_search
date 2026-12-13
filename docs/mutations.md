@@ -92,3 +92,5 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 13:56 | 542e435 | uncommitted changes | `env MUTATION=readindex-off ./node_kill 11 60 /private/tmp/claude-501/s/500636959547/scratchpad/nk-mut .` | 2 | 2 | 0 | 0x2 | 932 | Darwin arm64 |
 | 2026-12-12 17:25 | 2d03112 | uncommitted changes | `env MUTATION=readindex-off ./network_partition 11 60 /private/tmp/claude-501/s/500636959547/scratchpad/np-mut` | 2 | 2 | 0 | 0x2 | 121 | Darwin arm64 |
 | 2026-12-12 17:28 | 2d03112 | uncommitted changes | `env MUTATION=readindex-off ./node_kill 11 60 /private/tmp/claude-501/s/500636959547/scratchpad/nk-mut .` | 2 | 2 | 0 | 0x2 | 123 | Darwin arm64 |
+| 2026-12-13 08:21 | 0ad5e08 | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistent_node_test` | 3 | 0 | 3 | 1x3 | 2 | Darwin arm64 |
+| 2026-12-13 08:21 | 0ad5e08 | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistence_test` | 3 | 0 | 3 | 1x3 | 0 | Darwin arm64 |

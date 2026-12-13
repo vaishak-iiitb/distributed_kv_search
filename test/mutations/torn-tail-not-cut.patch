@@ -1,0 +1,15 @@
+diff --git a/src/raft/persistence.cpp b/src/raft/persistence.cpp
+index cd6931b..7517961 100644
+--- a/src/raft/persistence.cpp
++++ b/src/raft/persistence.cpp
+@@ -136,8 +136,8 @@ bool PersistedLogStore::OpenLocked() {
+     if (fd_ >= 0) return true;
+     fd_ = ::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+     if (fd_ < 0) return false;
+-    // Bug I: drop a torn tail before the first append after a replay.
+-    if (valid_bytes_ >= 0) {
++    // MUTATION torn-tail-not-cut: Bug I fix removed.
++    if (false && valid_bytes_ >= 0) {
+         const off_t size = ::lseek(fd_, 0, SEEK_END);
+         if (size > static_cast<off_t>(valid_bytes_)) {
+             if (::ftruncate(fd_, static_cast<off_t>(valid_bytes_)) != 0 ||

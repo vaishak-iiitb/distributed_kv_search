@@ -79,3 +79,10 @@ cannot tell which later records to trust.
 
 `Rewrite` (the truncation path) writes a whole new file, so it resets the
 offset.
+
+## Mutation check
+
+`test/mutations/torn-tail-not-cut.patch` disables the cut. Both tests catch
+it in 3 of 3 runs (`scripts/mutation_check.sh`, rows in
+[mutations.md](../mutations.md)): `persistence_test` and
+`persistent_node_test`.
