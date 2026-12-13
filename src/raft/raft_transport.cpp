@@ -1,5 +1,9 @@
 #include "raft/raft_transport.h"
 
+#include <cerrno>
+
+#include "net/start_failed.h"
+
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -68,7 +72,10 @@ bool RaftTransport::Start() {
     std::signal(SIGPIPE, SIG_IGN);
 
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (listen_fd_ < 0) return false;
+    if (listen_fd_ < 0) {
+        net::StartFailed("RaftTransport", "socket", listen_port_, errno);
+        return false;
+    }
 
     int opt = 1;
     ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
@@ -79,17 +86,20 @@ bool RaftTransport::Start() {
     addr.sin_port = htons(static_cast<uint16_t>(listen_port_));
 
     if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        net::StartFailed("RaftTransport", "bind", listen_port_, errno);
         ::close(listen_fd_);
         listen_fd_ = -1;
         return false;
     }
     if (::listen(listen_fd_, 16) < 0) {
+        net::StartFailed("RaftTransport", "listen", listen_port_, errno);
         ::close(listen_fd_);
         listen_fd_ = -1;
         return false;
     }
 
     if (!accept_stopper_.Open()) {
+        net::StartFailed("RaftTransport", "pipe", listen_port_, errno);
         ::close(listen_fd_);
         listen_fd_ = -1;
         return false;

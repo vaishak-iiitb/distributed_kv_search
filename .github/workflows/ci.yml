@@ -27,6 +27,9 @@ jobs:
       - name: ctest
         working-directory: build
         run: ctest --output-on-failure --timeout 600
+      - name: Socket table on failure
+        if: failure()
+        run: ss -tanp 2>/dev/null | head -n 200 || true
 
   linux-asan-ubsan:
     runs-on: ubuntu-24.04
@@ -52,6 +55,9 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --output-on-failure --timeout 900
+      - name: Socket table on failure
+        if: failure()
+        run: ss -tanp 2>/dev/null | head -n 200 || true
 
   linux-tsan:
     runs-on: ubuntu-24.04
@@ -77,6 +83,9 @@ jobs:
         run: cmake --build build -j"$(nproc)"
       - name: TSan tests
         run: scripts/run_tsan_tests.sh build
+      - name: Socket table on failure
+        if: failure()
+        run: ss -tanp 2>/dev/null | head -n 200 || true
 
   macos:
     runs-on: macos-latest
