@@ -137,7 +137,7 @@ private:
     bool ShouldDrop(NodeId peer, const Message& message, bool outgoing);
     void DrivingLoop();
     void DispatchAndSend(const HandleResult& result);
-    void ResetElectionTimerIfWarranted(const HandleResult& result);
+    void ResetElectionTimerIfWarranted(const Event& event, const HandleResult& result);
     void UpdateKnownLeader(const Event& event, const HandleResult& result);
     AppendEntriesRequest BuildHeartbeatFor(NodeId peer);
 

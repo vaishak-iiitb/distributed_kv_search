@@ -102,7 +102,21 @@ void RaftNode::DispatchAndSend(const HandleResult& result) {
     }
 }
 
-void RaftNode::ResetElectionTimerIfWarranted(const HandleResult& result) {
+void RaftNode::ResetElectionTimerIfWarranted(const Event& event, const HandleResult& result) {
+    // Phase 5 (M1b), Raft Figure 2: any AppendEntries from the leader of our
+    // CURRENT term restarts the timer, whether or not it passed the log
+    // check. A failed check means our log is behind, not that the leader is
+    // gone. Before, only a successful one counted, so a follower that was far
+    // behind could time out while the leader was still backing up next_index
+    // and depose a healthy leader (test/integration/timer_reset_test.cpp).
+    // A request from an older term does not count: its sender is not leader.
+    if (const auto* ae = std::get_if<Received<AppendEntriesRequest>>(&event)) {
+        if (ae->message.term == node_.state().current_term &&
+            node_.state().role == Role::kFollower) {
+            election_timer_.reset(LocalNow());
+            return;
+        }
+    }
     for (const auto& out : result.messages) {
         if (const auto* vr = std::get_if<RequestVoteResponse>(&out.message)) {
             if (vr->vote_granted) {
@@ -185,7 +199,7 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
         if (!durable.persisted) {
             return;
         }
-        ResetElectionTimerIfWarranted(durable.result);
+        ResetElectionTimerIfWarranted(event, durable.result);
         UpdateKnownLeader(event, durable.result);
         if (durable.result.became_leader) {
             // ReadIndex: acks from earlier terms prove nothing about this one.
@@ -282,6 +296,7 @@ void RaftNode::DrivingLoop() {
 
         if (maybe_election_timeout) {
             HandleResult result;
+            HandleResult noop_to_send;
             bool ok = false;
             {
                 std::lock_guard<std::mutex> lock(node_mutex_);
@@ -291,13 +306,23 @@ void RaftNode::DrivingLoop() {
                     if (durable.persisted) {
                         election_timer_.reset(now);
                         UpdateKnownLeader(event, durable.result);
+                        // Phase 5 (M1a): a single-node group wins its election
+                        // right here, on the timeout, not on a vote response.
+                        // It needs the same new-leader steps as OnMessage.
+                        if (durable.result.became_leader) {
+                            read_rounds_.ResetAcks();
+                            noop_to_send = AppendLeaderNoopLocked();
+                        }
                         result = durable.result;
                         ok = true;
                         state_changed_cv_.notify_all();  // Step 9c
                     }
                 }
             }
-            if (ok) DispatchAndSend(result);
+            if (ok) {
+                DispatchAndSend(result);
+                DispatchAndSend(noop_to_send);
+            }
         }
     }
 }

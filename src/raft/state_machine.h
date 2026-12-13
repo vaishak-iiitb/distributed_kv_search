@@ -43,6 +43,13 @@ struct RaftState {
     // index actually handed to the caller via HandleResult::to_apply.
     LogIndex commit_index = 0;
     LogIndex last_applied = 0;
+
+    // Phase 5 (M1a, single-node groups). The cluster_size passed to the most
+    // recent handle() call. propose() has no cluster_size parameter (its
+    // signature is kept), so it reads this to apply the commit rule at once
+    // when the leader alone is a majority. 0 = not known yet, in which case
+    // propose() behaves as before and commits only on acks.
+    std::size_t known_cluster_size = 0;
 };
 
 struct TermUpdateResult {

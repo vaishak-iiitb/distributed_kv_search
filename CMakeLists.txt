@@ -83,6 +83,10 @@ add_executable(test_state_machine test/unit/raft/test_state_machine.cpp)
 target_link_libraries(test_state_machine PRIVATE raft)
 add_test(NAME test_state_machine COMMAND test_state_machine)
 
+add_executable(single_node_test test/unit/raft/single_node_test.cpp)
+target_link_libraries(single_node_test PRIVATE raft)
+add_test(NAME single_node_test COMMAND single_node_test)
+
 add_executable(fake_cluster_test test/unit/raft/fake_cluster_test.cpp)
 target_link_libraries(fake_cluster_test PRIVATE raft)
 add_test(NAME fake_cluster_test COMMAND fake_cluster_test)
@@ -135,6 +139,10 @@ add_test(NAME test_tcp_server COMMAND test_tcp_server)
 add_executable(raft_node_cluster_test test/integration/raft_node_cluster_test.cpp)
 target_link_libraries(raft_node_cluster_test PRIVATE raft)
 add_test(NAME raft_node_cluster_test COMMAND raft_node_cluster_test)
+
+add_executable(timer_reset_test test/integration/timer_reset_test.cpp)
+target_link_libraries(timer_reset_test PRIVATE raft)
+add_test(NAME timer_reset_test COMMAND timer_reset_test)
 
 add_executable(client_server_test test/integration/client_server_test.cpp)
 target_link_libraries(client_server_test PRIVATE raft)

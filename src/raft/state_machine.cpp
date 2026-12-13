@@ -85,7 +85,23 @@ void maybe_advance_leader_commit(RaftState& state, std::size_t cluster_size,
     }
 }
 
-HandleResult on_election_timeout(RaftState& state) {
+// The candidate -> leader transition: shared by the vote-counting path and
+// by a single-node group, whose own vote is already the majority.
+void become_leader(RaftState& state, HandleResult& result) {
+    state.role = Role::kLeader;
+    result.became_leader = true;
+
+    AppendEntriesRequest heartbeat;
+    heartbeat.term = state.current_term;
+    heartbeat.leader_id = state.self_id;
+    heartbeat.prev_log_index = state.log.last_index();
+    heartbeat.prev_log_term = state.log.last_term();
+    heartbeat.leader_commit = state.commit_index;  // Step 7: real value
+
+    result.messages.push_back(Outgoing{kBroadcast, heartbeat});
+}
+
+HandleResult on_election_timeout(RaftState& state, std::size_t cluster_size) {
     HandleResult result;
     if (state.role == Role::kLeader) return result;
 
@@ -104,6 +120,14 @@ HandleResult on_election_timeout(RaftState& state) {
     req.candidate_id = state.self_id;
     req.last_log_index = state.log.last_index();
     req.last_log_term = state.log.last_term();
+
+    // Phase 5 (M1a): the self-vote is a majority only when the group has
+    // one node. Without this check the candidate waited forever for vote
+    // responses that no peer exists to send.
+    if (state.votes_received.size() >= majority(cluster_size)) {
+        become_leader(state, result);
+        return result;
+    }
 
     result.messages.push_back(Outgoing{kBroadcast, req});
     return result;
@@ -151,17 +175,7 @@ HandleResult on_request_vote_response(RaftState& state, NodeId from,
     if (resp.vote_granted) state.votes_received.insert(from);
 
     if (state.votes_received.size() >= majority(cluster_size)) {
-        state.role = Role::kLeader;
-        result.became_leader = true;
-
-        AppendEntriesRequest heartbeat;
-        heartbeat.term = state.current_term;
-        heartbeat.leader_id = state.self_id;
-        heartbeat.prev_log_index = state.log.last_index();
-        heartbeat.prev_log_term = state.log.last_term();
-        heartbeat.leader_commit = state.commit_index;  // Step 7: real value
-
-        result.messages.push_back(Outgoing{kBroadcast, heartbeat});
+        become_leader(state, result);
     }
     return result;
 }
@@ -295,11 +309,12 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
 
 HandleResult handle(RaftState& state, NodeId from, const Event& event,
                     std::size_t cluster_size) {
+    state.known_cluster_size = cluster_size;  // read by propose(), M1a
     return std::visit(
         [&](const auto& ev) -> HandleResult {
             using T = std::decay_t<decltype(ev)>;
             if constexpr (std::is_same_v<T, ElectionTimeout>) {
-                return on_election_timeout(state);
+                return on_election_timeout(state, cluster_size);
             } else if constexpr (std::is_same_v<T, Received<RequestVoteRequest>>) {
                 return on_request_vote(state, ev.message);
             } else if constexpr (std::is_same_v<T, Received<RequestVoteResponse>>) {
@@ -336,6 +351,15 @@ ProposeResult propose(RaftState& state, std::string command) {
     req.leader_commit = state.commit_index;  // Step 7: real value
 
     result.to_send.messages.push_back(Outgoing{kBroadcast, req});
+
+    // Phase 5 (M1a): in a single-node group no ack will ever arrive, so the
+    // commit rule has to run here. With more nodes the leader's own copy is
+    // not a majority and this commits nothing. Callers apply to_apply only
+    // after persisting the entry (PersistentRaftNode::Propose), so an entry
+    // is never applied before it is durable.
+    if (state.known_cluster_size == 1) {
+        maybe_advance_leader_commit(state, 1, result.to_send);
+    }
     return result;
 }
 

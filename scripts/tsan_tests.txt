@@ -14,3 +14,5 @@ test_client_router
 test_raft_group_client
 test_line_client
 linearizability_cluster_test
+single_node_test
+timer_reset_test
