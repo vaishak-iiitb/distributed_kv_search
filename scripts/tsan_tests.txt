@@ -21,3 +21,5 @@ group_commit_test
 persistence_test
 client_server_idle_test
 test_durability
+log_growth_test
+snapshot_test

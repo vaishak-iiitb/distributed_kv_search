@@ -24,6 +24,7 @@ struct NodeCounters {
     std::atomic<std::uint64_t> read_rounds{0};     // ReadIndex rounds broadcast
     std::atomic<std::uint64_t> client_requests{0}; // lines handled by ClientServer
     std::atomic<std::uint64_t> client_connections{0};  // connections accepted by ClientServer
+    std::atomic<std::uint64_t> snapshots_taken{0};  // M5: snapshots this node made of its own state
 
     static void Add(std::atomic<std::uint64_t>& c, std::uint64_t n = 1) {
         c.fetch_add(n, std::memory_order_relaxed);
@@ -40,7 +41,7 @@ struct NodeCounters {
                " append_entries_empty=" + v(append_entries_empty) + " entries_sent=" + v(entries_sent) +
                " append_entries_rejected=" + v(append_entries_rejected) +
                " read_rounds=" + v(read_rounds) + " client_requests=" + v(client_requests) +
-               " client_connections=" + v(client_connections);
+               " client_connections=" + v(client_connections) + " snapshots_taken=" + v(snapshots_taken);
     }
 };
 

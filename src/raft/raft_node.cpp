@@ -16,7 +16,9 @@ RaftNode::RaftNode(RaftNodeConfig config)
       election_timer_(config.election_timeout_min, config.election_timeout_max,
                       config.election_timer_seed),
       transport_(config.self_id, config.listen_port, config.peers,
-                [this](NodeId from, const Message& msg) { OnMessage(from, msg); }) {}
+                [this](NodeId from, const Message& msg) { OnMessage(from, msg); }) {
+    node_.SetSnapshotPolicy(config_.snapshot_threshold_entries, config_.snapshot_keep_entries);  // M5
+}
 
 RaftNode::~RaftNode() { Stop(); }
 

@@ -44,6 +44,7 @@ src/raft/raft_transport.cpp
 src/raft/raft_node.cpp
 src/raft/client_server.cpp
 src/raft/read_index.cpp
+src/raft/snapshot.cpp
 )
 target_include_directories(raft PUBLIC src)
 target_link_libraries(raft PUBLIC net storage Threads::Threads)
@@ -158,6 +159,14 @@ add_test(NAME timer_reset_test COMMAND timer_reset_test)
 add_executable(group_commit_test test/integration/group_commit_test.cpp)
 target_link_libraries(group_commit_test PRIVATE raft)
 add_test(NAME group_commit_test COMMAND group_commit_test)
+
+add_executable(snapshot_test test/unit/raft/snapshot_test.cpp)
+target_link_libraries(snapshot_test PRIVATE raft)
+add_test(NAME snapshot_test COMMAND snapshot_test)
+
+add_executable(log_growth_test test/integration/log_growth_test.cpp)
+target_link_libraries(log_growth_test PRIVATE raft)
+add_test(NAME log_growth_test COMMAND log_growth_test)
 
 add_executable(client_server_test test/integration/client_server_test.cpp)
 target_link_libraries(client_server_test PRIVATE raft)

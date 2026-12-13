@@ -40,7 +40,18 @@ class KVEngine {
   // found" from here on).
   bool Get(const std::string& key, std::string* out_value);
 
+  // Phase 5 (M5). A consistent copy of the engine's current contents in
+  // `dir` (created; must not exist yet): flushes the memtable to an
+  // SSTable, then hard-links every live SSTable into `dir`. SSTables are
+  // immutable, and a link keeps a file alive after compaction deletes the
+  // original, so this costs O(number of files), not O(data). Appends the
+  // linked file names to `*files`, oldest first (the order the engine reads
+  // them in). With `sync`, each file and `dir` are made durable. Returns
+  // false on any failure; `dir` may then hold some of the files.
+  bool Checkpoint(const std::string& dir, bool sync, std::vector<std::string>* files);
+
  private:
+  bool FlushLocked();   // caller must hold mutex_; false if the flush failed
   void MaybeFlush();    // caller must hold mutex_
   void MaybeCompact();  // caller must hold mutex_
 

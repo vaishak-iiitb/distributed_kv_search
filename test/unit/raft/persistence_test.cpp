@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <mutex>
 #include <fstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -422,6 +423,71 @@ void test_directory_synced_after_create_and_rename() {
     remove_if_exists(log_path);
 }
 
+// Phase 5 (M5): a log file that starts after a snapshot.
+void test_log_store_rewrite_with_base_round_trips() {
+    const std::string path = "persistence_test_log_base.bin";
+    remove_if_exists(path);
+    raft::Log log;
+    for (int i = 1; i <= 10; ++i) log.append(static_cast<raft::Term>(i <= 6 ? 2 : 3), "e" + std::to_string(i));
+    log.compact_through(6);
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.Rewrite(log));
+        CHECK(store.base_index() == 6);
+        CHECK(store.durable_records() == 4);
+        CHECK(store.durable_index() == 10);
+        // Appends continue after the rewritten tail.
+        CHECK(store.Append(3, "e11"));
+        CHECK(store.durable_index() == 11);
+    }
+    raft::PersistedLogStore reopened(path);
+    std::vector<std::string> replayed;
+    const std::size_t count = reopened.Replay([&](raft::Term, const std::string& c) { replayed.push_back(c); });
+    CHECK(count == 5);
+    CHECK(reopened.base_index() == 6);
+    CHECK(reopened.base_term() == 2);
+    CHECK(reopened.durable_index() == 11);
+    CHECK(replayed.size() == 5 && replayed.front() == "e7" && replayed.back() == "e11");
+    remove_if_exists(path);
+}
+
+void test_log_store_base_only_file() {
+    const std::string path = "persistence_test_log_base_only.bin";
+    remove_if_exists(path);
+    raft::Log log;
+    log.reset(500, 9);
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.Rewrite(log));
+    }
+    raft::PersistedLogStore reopened(path);
+    CHECK(reopened.Replay([](raft::Term, const std::string&) {}) == 0);
+    CHECK(reopened.base_index() == 500);
+    CHECK(reopened.base_term() == 9);
+    CHECK(reopened.Append(10, "after"));
+    raft::PersistedLogStore again(path);
+    std::vector<std::string> replayed;
+    CHECK(again.Replay([&](raft::Term, const std::string& c) { replayed.push_back(c); }) == 1);
+    CHECK(again.base_index() == 500 && replayed.size() == 1 && replayed[0] == "after");
+    remove_if_exists(path);
+}
+
+void test_log_store_without_header_starts_at_one() {
+    // A file written before M5 (or never compacted) has no header.
+    const std::string path = "persistence_test_log_no_base.bin";
+    remove_if_exists(path);
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.Append(1, "a"));
+        CHECK(store.Append(1, "b"));
+    }
+    raft::PersistedLogStore reopened(path);
+    CHECK(reopened.Replay([](raft::Term, const std::string&) {}) == 2);
+    CHECK(reopened.base_index() == 0);
+    CHECK(reopened.durable_index() == 2);
+    remove_if_exists(path);
+}
+
 int main() {
     test_term_vote_missing_file_returns_nullopt();
     test_term_vote_round_trip_with_vote();
@@ -440,6 +506,9 @@ int main() {
     test_log_store_batch_cut_mid_batch_replays_prefix();
     test_log_store_sync_appended_makes_written_records_durable();
     test_directory_synced_after_create_and_rename();
+    test_log_store_rewrite_with_base_round_trips();
+    test_log_store_base_only_file();
+    test_log_store_without_header_starts_at_one();
 
     if (g_failures == 0) {
         std::printf("persistence_test: all checks passed\n");

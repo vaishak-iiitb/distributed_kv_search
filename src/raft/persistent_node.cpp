@@ -1,6 +1,8 @@
 #include "raft/persistent_node.h"
 
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 namespace raft {
 
@@ -8,21 +10,109 @@ PersistentRaftNode::PersistentRaftNode(NodeId self_id, std::string state_path,
                                        std::string log_path, std::string kv_data_dir)
     : term_store_(std::move(state_path)),
       log_store_(std::move(log_path)),
-      kv_engine_(kv_data_dir) {
+      kv_data_dir_(std::move(kv_data_dir)),
+      snapshots_(kv_data_dir_ + "/snapshots", RaftFsyncEnabled()) {
     state_.self_id = self_id;
     term_store_.SetCounters(&counters_);
     log_store_.SetCounters(&counters_);
 
-    log_store_.Replay([this](Term term, const std::string& command) {
-        state_.log.append(term, command);
+    std::vector<LogEntry> replayed;
+    log_store_.Replay([&replayed](Term term, const std::string& command) {
+        replayed.push_back(LogEntry{term, command});
     });
+    state_.log.reset(log_store_.base_index(), log_store_.base_term());  // M5: 0, 0 if never compacted
+    for (LogEntry& e : replayed) state_.log.append(e.term, std::move(e.command));
 
     if (const auto persisted = term_store_.Load()) {
         state_.current_term = persisted->current_term;
         state_.voted_for = persisted->voted_for;
     }
 
-    // last_applied_seq_ starts empty on purpose — see design notes §3.2.
+    RestoreFromSnapshot();
+    if (!kv_engine_) kv_engine_ = std::make_unique<KVEngine>(kv_data_dir_);
+}
+
+void PersistentRaftNode::RestoreFromSnapshot() {
+    namespace fs = std::filesystem;
+    const auto snap = snapshots_.LoadLatest();
+    if (!snap) return;  // no snapshot: the engine directory and a full replay, as before M5
+    const SnapshotMeta& meta = snap->meta;
+    if (meta.last_included_index < state_.log.base_index()) {
+        // Entries between the snapshot and the log's start are in no file:
+        // a newer snapshot existed and is unreadable. Never guess.
+        std::fprintf(stderr, "snapshot %s ends at %llu but the log starts after %llu; entries are missing\n",
+                     snap->dir.c_str(), static_cast<unsigned long long>(meta.last_included_index),
+                     static_cast<unsigned long long>(state_.log.base_index()));
+        std::abort();
+    }
+
+    // The engine directory may be ahead of the snapshot (it applied entries
+    // after it) or behind a newer snapshot installed from a leader. Neither
+    // is trusted: it becomes exactly the snapshot's SSTables.
+    std::error_code ec;
+    fs::create_directories(kv_data_dir_, ec);
+    for (const auto& e : fs::directory_iterator(kv_data_dir_, ec)) {
+        const std::string name = e.path().filename().string();
+        const bool engine_file = (name.rfind("wal_", 0) == 0 && name.size() > 4 &&
+                                  name.compare(name.size() - 4, 4, ".log") == 0) ||
+                                 (name.rfind("sst_", 0) == 0 && name.size() > 4 &&
+                                  name.compare(name.size() - 4, 4, ".sst") == 0);
+        if (engine_file) fs::remove(e.path(), ec);
+    }
+    for (const SnapshotFile& f : meta.files) {
+        fs::create_hard_link(snap->dir + "/" + f.name, kv_data_dir_ + "/" + f.name, ec);
+        if (ec) {
+            std::fprintf(stderr, "snapshot %s: cannot link %s into %s: %s\n", snap->dir.c_str(),
+                         f.name.c_str(), kv_data_dir_.c_str(), ec.message().c_str());
+            std::abort();  // the engine directory is now incomplete; never serve from it
+        }
+    }
+    kv_engine_ = std::make_unique<KVEngine>(kv_data_dir_);
+
+    snapshot_index_ = meta.last_included_index;
+    state_.commit_index = meta.last_included_index;
+    state_.last_applied = meta.last_included_index;
+    last_applied_seq_ = meta.dedup;
+
+    // The log may end before the snapshot: a leader applies entries a
+    // majority of followers stored even if its own copy was not yet durable
+    // (M3b), so a crash can lose its log tail but not the snapshot. Entries up
+    // to the snapshot are then known only through it.
+    if (state_.log.last_index() < meta.last_included_index) {
+        state_.log.reset(meta.last_included_index, meta.last_included_term);
+        if (!log_store_.Rewrite(state_.log)) {
+            std::fprintf(stderr, "raft log: rewrite after restoring snapshot %llu failed\n",
+                         static_cast<unsigned long long>(meta.last_included_index));
+            std::abort();  // appends would land at the wrong indexes
+        }
+    }
+}
+
+bool PersistentRaftNode::TakeSnapshot(std::uint64_t keep_entries) {
+    const LogIndex index = state_.last_applied;
+    if (index <= snapshot_index_) return true;
+    SnapshotMeta meta;
+    meta.last_included_index = index;
+    meta.last_included_term = state_.log.term_at(index);
+    meta.dedup = last_applied_seq_;
+    const bool sync = RaftFsyncEnabled();
+    const bool made = snapshots_.Create(meta, [&](const std::string& dir, std::vector<std::string>* names) {
+        return kv_engine_->Checkpoint(dir, sync, names);
+    });
+    if (!made) return false;
+    snapshot_index_ = index;
+    NodeCounters::Add(counters_.snapshots_taken);
+
+    // Only now, with the snapshot durable, may the log before it go.
+    const LogIndex through = index > keep_entries ? index - keep_entries : 0;
+    bool ok = true;
+    if (through > state_.log.base_index()) {
+        state_.log.compact_through(through);
+        ok = log_store_.Rewrite(state_.log);
+        RefreshDurableIndex();
+    }
+    snapshots_.Prune(2);
+    return ok;
 }
 
 bool PersistentRaftNode::PersistTermVoteIfChanged(
@@ -51,7 +141,7 @@ bool PersistentRaftNode::PersistNewLogEntries(LogIndex old_log_size, bool sync) 
 }
 
 void PersistentRaftNode::RefreshDurableIndex() {
-    state_.self_durable_index = static_cast<LogIndex>(log_store_.durable_records());
+    state_.self_durable_index = log_store_.durable_index();
 }
 
 HandleResult PersistentRaftNode::OnLogDurable(std::size_t cluster_size) {
@@ -75,12 +165,12 @@ HandleResult PersistentRaftNode::OnLogDurable(std::size_t cluster_size) {
 // next to the old value, and the replay would then skip the entry.
 void PersistentRaftNode::ApplyPutIfNewer(const Command& cmd) {
     std::string stored;
-    if (kv_engine_.Get(version_key_for(cmd.key), &stored)) {
+    if (kv_engine_->Get(version_key_for(cmd.key), &stored)) {
         const std::uint64_t stored_version = std::strtoull(stored.c_str(), nullptr, 10);
         if (cmd.version <= stored_version) return;  // not newer: no effect
     }
-    kv_engine_.Put(cmd.key, cmd.value);
-    kv_engine_.Put(version_key_for(cmd.key), std::to_string(cmd.version));
+    kv_engine_->Put(cmd.key, cmd.value);
+    kv_engine_->Put(version_key_for(cmd.key), std::to_string(cmd.version));
 }
 
 void PersistentRaftNode::ApplyCommitted(const std::vector<LogEntry>& to_apply) {
@@ -107,13 +197,21 @@ void PersistentRaftNode::ApplyCommitted(const std::vector<LogEntry>& to_apply) {
         // (design notes §2.3); sequence_num 0 is never a valid request.
 
         if (cmd->type == CommandType::kPut) {
-            kv_engine_.Put(cmd->key, cmd->value);
+            kv_engine_->Put(cmd->key, cmd->value);
         } else if (cmd->type == CommandType::kPutIfNewer) {
             ApplyPutIfNewer(*cmd);
         } else {
-            kv_engine_.Delete(cmd->key);
+            kv_engine_->Delete(cmd->key);
         }
         last_seq = cmd->sequence_num;
+    }
+
+    // M5: snapshot right here, where last_applied moves, so the log never
+    // runs more than one batch of entries past the threshold.
+    if (snapshot_threshold_ > 0 && state_.last_applied >= snapshot_index_ + snapshot_threshold_ &&
+        !TakeSnapshot(snapshot_keep_)) {
+        std::fprintf(stderr, "raft node %u: snapshot at %llu failed\n", static_cast<unsigned>(state_.self_id),
+                     static_cast<unsigned long long>(state_.last_applied));
     }
 }
 
@@ -217,7 +315,7 @@ PersistentRaftNode::DurableProposeResult PersistentRaftNode::ProposeNoop() {
 }
 
 bool PersistentRaftNode::Get(const std::string& key, std::string* out_value) {
-    return kv_engine_.Get(key, out_value);
+    return kv_engine_->Get(key, out_value);
 }
 
 }  // namespace raft

@@ -1,6 +1,7 @@
 #include "raft/log.h"
 
 #include <cstdio>
+#include <string>
 
 namespace {
 
@@ -147,6 +148,66 @@ void test_append_after_truncate_resumes_at_correct_index() {
     CHECK(log.last_index() == 2);
 }
 
+// --- Phase 5 (M5): a log that starts after a snapshot ----------------------
+
+raft::Log MakeLog(int n) {
+    raft::Log log;
+    for (int i = 1; i <= n; ++i) log.append(static_cast<raft::Term>((i + 1) / 2), "c" + std::to_string(i));
+    return log;  // terms 1,1,2,2,3,3,...
+}
+
+void test_compact_through_keeps_indexes() {
+    raft::Log log = MakeLog(10);
+    log.compact_through(4);
+    CHECK(log.base_index() == 4);
+    CHECK(log.base_term() == 2);
+    CHECK(log.size() == 6);
+    CHECK(log.last_index() == 10);
+    CHECK(log.last_term() == 5);
+    CHECK(!log.at(4).has_value());  // in the snapshot now
+    CHECK(!log.at(1).has_value());
+    CHECK(log.at(5).has_value() && log.at(5)->command == "c5");
+    CHECK(log.at(10).has_value() && log.at(10)->command == "c10");
+    CHECK(log.term_at(4) == 2);  // the base keeps its term
+    CHECK(log.term_at(3) == 0);  // below the base: unknown
+    CHECK(log.term_at(5) == 3);
+    CHECK(log.append(6, "c11") == 11);
+}
+
+void test_compact_through_bounds() {
+    raft::Log log = MakeLog(5);
+    log.compact_through(0);   // not above the base
+    CHECK(log.base_index() == 0 && log.size() == 5);
+    log.compact_through(6);   // past the end
+    CHECK(log.base_index() == 0 && log.size() == 5);
+    log.compact_through(5);   // everything
+    CHECK(log.base_index() == 5 && log.size() == 0);
+    CHECK(log.last_index() == 5 && log.last_term() == 3);
+    log.compact_through(3);   // below the base: no-op
+    CHECK(log.base_index() == 5);
+}
+
+void test_truncate_across_the_base() {
+    raft::Log log = MakeLog(10);
+    log.compact_through(4);
+    log.truncate_from(7);
+    CHECK(log.last_index() == 6 && log.base_index() == 4);
+    log.truncate_from(3);  // at or below the base: drops every entry after it
+    CHECK(log.last_index() == 4 && log.size() == 0 && log.base_index() == 4);
+    CHECK(log.last_term() == 2);
+    CHECK(log.append(9, "x") == 5);
+}
+
+void test_reset_replaces_everything() {
+    raft::Log log = MakeLog(10);
+    log.reset(50, 7);
+    CHECK(log.base_index() == 50 && log.base_term() == 7);
+    CHECK(log.size() == 0 && log.last_index() == 50 && log.last_term() == 7);
+    CHECK(log.term_at(50) == 7);
+    CHECK(!log.at(10).has_value());
+    CHECK(log.append(8, "y") == 51);
+}
+
 }  // namespace
 
 int main() {
@@ -163,6 +224,11 @@ int main() {
     test_truncate_from_zero_is_a_no_op();
     test_truncate_from_beyond_end_is_a_no_op();
     test_append_after_truncate_resumes_at_correct_index();
+
+    test_compact_through_keeps_indexes();
+    test_compact_through_bounds();
+    test_truncate_across_the_base();
+    test_reset_replaces_everything();
 
     if (g_failures == 0) {
         std::printf("log_test: all checks passed\n");

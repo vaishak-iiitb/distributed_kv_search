@@ -1,0 +1,11 @@
+--- a/src/raft/persistent_node.cpp	2026-12-14 02:21:03
++++ b/src/raft/persistent_node.cpp	2026-12-14 02:21:03
+@@ -92,7 +92,7 @@
+     const LogIndex index = state_.last_applied;
+     if (index <= snapshot_index_) return true;
+     SnapshotMeta meta;
+-    meta.last_included_index = index;
++    meta.last_included_index = index + 1;  // MUTATION: off by one
+     meta.last_included_term = state_.log.term_at(index);
+     meta.dedup = last_applied_seq_;
+     const bool sync = RaftFsyncEnabled();

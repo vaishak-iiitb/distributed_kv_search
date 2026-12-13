@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "storage/compaction.h"
+#include "storage/file_sync.h"
 #include "storage/sstable.h"
 
 namespace fs = std::filesystem;
@@ -132,7 +133,33 @@ void KVEngine::MaybeFlush() {
   if (!memtable_->IsFull()) {
     return;
   }
+  if (FlushLocked()) MaybeCompact();
+}
 
+bool KVEngine::Checkpoint(const std::string& dir, bool sync,
+                          std::vector<std::string>* files) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (memtable_->ApproximateSize() > 0) {
+    if (!FlushLocked()) return false;
+    // As after any flush: without it, frequent snapshots would pile up
+    // small SSTables that every Get then has to open.
+    MaybeCompact();
+  }
+
+  std::error_code ec;
+  if (!fs::create_directories(dir, ec) || ec) return false;
+  for (const std::string& path : sstable_paths_) {
+    const std::string name = fs::path(path).filename().string();
+    const std::string link_path = dir + "/" + name;
+    fs::create_hard_link(path, link_path, ec);
+    if (ec) return false;
+    if (sync && !filesync::SyncFile(link_path)) return false;
+    files->push_back(name);
+  }
+  return !sync || filesync::SyncDir(dir);
+}
+
+bool KVEngine::FlushLocked() {
   std::string sst_path =
       data_dir_ + "/sst_" + std::to_string(next_sstable_id_++) + ".sst";
   std::vector<MemtableEntry> entries = memtable_->AllSorted();
@@ -142,7 +169,7 @@ void KVEngine::MaybeFlush() {
     // Flush failed — roll back the id and keep writing to the current
     // memtable/WAL rather than losing data or corrupting the id sequence.
     next_sstable_id_--;
-    return;
+    return false;
   }
 
   // Safe only now: entries are durably in sst_path, so the WAL that
@@ -153,8 +180,7 @@ void KVEngine::MaybeFlush() {
   std::string wal_path =
       data_dir_ + "/wal_" + std::to_string(next_wal_id_++) + ".log";
   memtable_ = std::make_unique<Memtable>(wal_path, memtable_threshold_bytes_, wal_sync_);
-
-  MaybeCompact();
+  return true;
 }
 
 void KVEngine::MaybeCompact() {

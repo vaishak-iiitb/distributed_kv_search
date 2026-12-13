@@ -1,11 +1,13 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "raft/command.h"
 #include "raft/persistence.h"
+#include "raft/snapshot.h"
 #include "raft/state_machine.h"
 #include "storage/kv_engine.h"
 
@@ -71,6 +73,28 @@ public:
     // completes. The returned to_apply has already been applied.
     HandleResult OnLogDurable(std::size_t cluster_size);
 
+    // Phase 5 (M5). Snapshots the state machine at last_applied (unless a
+    // snapshot is already there), then drops the log up to `keep_entries`
+    // entries before that point and rewrites the log file. Snapshots live
+    // in <kv_data_dir>/snapshots; the newest two are kept. Call under the
+    // node lock. Returns false if the snapshot or the log rewrite failed (the
+    // log on disk then still holds everything it held).
+    //
+    // On construction, if a snapshot exists, the KV engine is rebuilt from
+    // the newest one (the engine directory's old contents are discarded) and
+    // last_applied = commit_index = its index: the KV state is exactly the
+    // snapshot plus the log entries applied after it.
+    bool TakeSnapshot(std::uint64_t keep_entries);
+    LogIndex snapshot_index() const { return snapshot_index_; }
+
+    // M5: take a snapshot (TakeSnapshot(keep_entries)) as soon as
+    // `threshold_entries` entries have been applied since the last one,
+    // right where they are applied. 0 (the default) = never.
+    void SetSnapshotPolicy(std::uint64_t threshold_entries, std::uint64_t keep_entries) {
+        snapshot_threshold_ = threshold_entries;
+        snapshot_keep_ = keep_entries;
+    }
+
     // Phase 5 (M3a): this node's counters (STATS). Safe to read from any
     // thread; RaftNode and ClientServer add their own counts to the same set.
     NodeCounters& counters() { return counters_; }
@@ -82,14 +106,21 @@ private:
     void ApplyCommitted(const std::vector<LogEntry>& to_apply);
     void ApplyPutIfNewer(const Command& cmd);
 
+    void RestoreFromSnapshot();
+
     RaftState state_;
     TermVoteStore term_store_;
     PersistedLogStore log_store_;
-    KVEngine kv_engine_;
+    std::string kv_data_dir_;
+    SnapshotStore snapshots_;
+    std::unique_ptr<KVEngine> kv_engine_;
+    LogIndex snapshot_index_ = 0;  // M5: newest snapshot (0 = none)
+    std::uint64_t snapshot_threshold_ = 0;
+    std::uint64_t snapshot_keep_ = 0;
 
-    // Step 9a: last applied sequence number per client — volatile, not
-    // persisted. See design notes §3.2 for why that's a bounded,
-    // defensible simplification here, not a silent gap.
+    // Step 9a: last applied sequence number per client. Rebuilt by
+    // replaying the log; M5: also saved in each snapshot, since the log
+    // before a snapshot is gone.
     std::map<ClientId, SequenceNum> last_applied_seq_;
 
     NodeCounters counters_;

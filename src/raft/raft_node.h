@@ -40,6 +40,16 @@ struct RaftNodeConfig {
     // chaos tests use this to check that. Must be > 0. Client-facing
     // timeouts (commit and read waits) always use real time.
     double clock_rate = 1.0;
+
+    // Phase 5 (M5, snapshots). Once `snapshot_threshold_entries` entries
+    // have been applied since the last snapshot, the node (right where it
+    // applies them, under its lock) checkpoints its KV
+    // engine at last_applied and drops its log up to `snapshot_keep_entries`
+    // entries before that point (the tail lets a follower that is a little
+    // behind catch up from the log). 0 = never snapshot, the log grows
+    // forever (as before M5).
+    std::uint64_t snapshot_threshold_entries = 0;
+    std::uint64_t snapshot_keep_entries = 1000;
 };
 
 class RaftNode {

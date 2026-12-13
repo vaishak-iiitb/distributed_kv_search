@@ -207,8 +207,11 @@ HandleResult on_append_entries(RaftState& state,
 
     if (req.prev_log_index != 0) {
         const bool missing = req.prev_log_index > state.log.last_index();
-        const bool mismatched =
-            !missing && state.log.term_at(req.prev_log_index) != req.prev_log_term;
+        // M5: entries at or below this node's snapshot are committed, so they
+        // match the leader's (Leader Completeness); their terms are gone.
+        const bool compacted = req.prev_log_index < state.log.base_index();
+        const bool mismatched = !missing && !compacted &&
+                                state.log.term_at(req.prev_log_index) != req.prev_log_term;
         if (missing || mismatched) {
             resp.success = false;
             result.messages.push_back(Outgoing{req.leader_id, resp});
@@ -218,6 +221,10 @@ HandleResult on_append_entries(RaftState& state,
 
     LogIndex next_index = req.prev_log_index + 1;
     for (const LogEntry& e : req.entries) {
+        if (next_index <= state.log.base_index()) {
+            ++next_index;  // M5: committed and in our snapshot already
+            continue;
+        }
         if (next_index <= state.log.last_index()) {
             if (state.log.term_at(next_index) != e.term) {
                 state.log.truncate_from(next_index);

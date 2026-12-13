@@ -110,6 +110,8 @@ bool SyncParentDir(const std::string& path) {
 
 }  // namespace
 
+bool RaftFsyncEnabled() { return !UnsafeNoFsync(); }
+
 TermVoteStore::TermVoteStore(std::string path) : path_(std::move(path)) {}
 
 bool TermVoteStore::Save(const PersistedTermVote& state) {
@@ -274,12 +276,42 @@ void PersistedLogStore::CountFsync() const {
     if (counters_ != nullptr) NodeCounters::Add(counters_->fsyncs);
 }
 
+namespace {
+
+// Phase 5 (M5). A log that starts after a snapshot begins with one header
+// record: term kBaseRecordTerm (no real entry has that term) and command
+// "BASE <index> <term>", with the usual checksum. A file without it starts
+// at index 1, so logs written before M5 read as they did.
+constexpr std::uint64_t kBaseRecordTerm = ~std::uint64_t{0};
+
+std::string BaseRecordCommand(LogIndex index, Term term) {
+    return "BASE " + std::to_string(index) + " " + std::to_string(term);
+}
+
+bool ParseBaseRecord(const std::string& command, LogIndex* index, Term* term) {
+    unsigned long long i = 0, t = 0;
+    char tail = 0;
+    if (std::sscanf(command.c_str(), "BASE %llu %llu%c", &i, &t, &tail) != 2) return false;
+    *index = static_cast<LogIndex>(i);
+    *term = static_cast<Term>(t);
+    return true;
+}
+
+}  // namespace
+
 bool PersistedLogStore::Rewrite(const Log& log) {
     const std::string tmp_path = path_ + ".tmp";
     {
         std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
         if (!out) return false;
-        for (LogIndex i = 1; i <= log.last_index(); ++i) {
+        if (log.base_index() > 0) {
+            const std::string base = BaseRecordCommand(log.base_index(), log.base_term());
+            WriteU32LE(out, Checksum(kBaseRecordTerm, base));
+            WriteU64LE(out, kBaseRecordTerm);
+            WriteU32LE(out, static_cast<std::uint32_t>(base.size()));
+            out.write(base.data(), static_cast<std::streamsize>(base.size()));
+        }
+        for (LogIndex i = log.base_index() + 1; i <= log.last_index(); ++i) {
             const auto entry = log.at(i);
             if (!entry) return false;  // shouldn't happen; log is self-consistent
             WriteU32LE(out, Checksum(entry->term, entry->command));
@@ -301,19 +333,27 @@ bool PersistedLogStore::Rewrite(const Log& log) {
     if (std::rename(tmp_path.c_str(), path_.c_str()) != 0) return false;
     ++generation_;
     valid_bytes_ = -1;  // the new file holds only whole records
-    written_ = log.last_index();
+    // M5: counts are records after the base. Moving the base invalidates the
+    // old counts, so a failed directory sync below claims nothing durable.
+    const bool same_base = base_index_.load() == log.base_index();
+    const std::uint64_t old_durable = durable_.load();
+    base_index_ = log.base_index();
+    base_term_ = log.base_term();
+    written_ = log.size();
     // M4: the renamed file is not durable until its directory entry is.
     if (!SyncParentDir(path_)) {
         // Never claim more than the new file holds.
-        durable_ = std::min<std::uint64_t>(durable_.load(), log.last_index());
+        durable_ = same_base ? std::min<std::uint64_t>(old_durable, log.size()) : 0;
         return false;
     }
-    durable_ = log.last_index();
+    durable_ = log.size();
     return true;
 }
 
 std::size_t PersistedLogStore::Replay(
     const std::function<void(Term, const std::string&)>& callback) const {
+    base_index_ = 0;
+    base_term_ = 0;
     std::ifstream in(path_, std::ios::binary);
     if (!in) return 0;
 
@@ -336,6 +376,17 @@ std::size_t PersistedLogStore::Replay(
         }
 
         if (Checksum(term, command) != stored_checksum) break;
+
+        if (term == kBaseRecordTerm) {
+            // M5: only the first record may be the base header.
+            LogIndex index = 0;
+            Term base_term = 0;
+            if (count != 0 || valid != 0 || !ParseBaseRecord(command, &index, &base_term)) break;
+            base_index_ = index;
+            base_term_ = base_term;
+            valid = static_cast<long long>(in.tellg());
+            continue;
+        }
 
         callback(term, command);
         ++count;

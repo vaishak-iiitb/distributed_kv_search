@@ -1,0 +1,11 @@
+--- a/src/raft/persistent_node.cpp	2026-12-14 02:21:03
++++ b/src/raft/persistent_node.cpp	2026-12-14 02:21:03
+@@ -72,7 +72,7 @@
+     snapshot_index_ = meta.last_included_index;
+     state_.commit_index = meta.last_included_index;
+     state_.last_applied = meta.last_included_index;
+-    last_applied_seq_ = meta.dedup;
++    // MUTATION: the dedup table is not restored: last_applied_seq_ = meta.dedup;
+ 
+     // The log may end before the snapshot: a leader applies entries a
+     // majority of followers stored even if its own copy was not yet durable
