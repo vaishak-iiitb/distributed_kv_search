@@ -97,3 +97,5 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 09:53 | 9b6b0d9 | uncommitted changes | `env MUTATION=leader-counts-undurable-copy ./durable_commit_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-13 09:54 | 9b6b0d9 | uncommitted changes | `env MUTATION=group-sync-own-records-only ./group_commit_test` | 3 | 3 | 0 | 0x3 | 26 | Darwin arm64 |
 | 2026-12-13 09:54 | 13859c3 | uncommitted changes | `env MUTATION=group-sync-plain-mutex ./group_commit_test` | 3 | 0 | 3 | 1x3 | 34 | Darwin arm64 |
+| 2026-12-13 10:32 | 4387573 | uncommitted changes | `env MUTATION=batch-cap-off-by-one ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-13 10:33 | 4387573 | uncommitted changes | `env MUTATION=propose-ignores-in-flight ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |

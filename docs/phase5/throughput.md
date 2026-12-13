@@ -236,7 +236,7 @@ The leader's counters for the measured writes:
 | --- | --- | --- |
 | AppendEntries rejected | 3,212 | 0 |
 | AppendEntries sent | 9,858 | 419–567 |
-| entries per AppendEntries | 1.00 | 10.2–12.8 |
+| entries per AppendEntries | 1.00 | 10.2–12.9 |
 | leader fsyncs per proposal | 0.99 | 0.13–0.17 |
 | whole test (both cases, wall clock) | about 7 s | 2.5–2.8 s |
 
@@ -256,3 +256,7 @@ Other checks:
 - `ctest`: 52 of 52, in the normal build and in an ASan+UBSan build.
 - ThreadSanitizer: `scripts/run_tsan_tests.sh` reports nothing on any of
   its 17 tests.
+- Mutations ([mutations.md](../mutations.md)): `batch-cap-off-by-one` (a
+  batch one entry over `max_batch_entries`) and `propose-ignores-in-flight`
+  (`propose()` sends to a peer that already has a request outstanding)
+  are each killed 3 of 3 by `batching_test`.
