@@ -102,3 +102,5 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 18:15 | 502cb04 | uncommitted changes | `env MUTATION=line-connection-no-redial ./test_line_client` | 3 | 0 | 3 | 1x3 | 10 | Darwin arm64 |
 | 2026-12-13 19:53 | fe1fa6a | uncommitted changes | `env MUTATION=wal-every-write-no-sync ./test_durability` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-13 19:53 | fe1fa6a | uncommitted changes | `env MUTATION=rewrite-no-dir-sync ./persistence_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-13 20:39 | bb0faf1 | uncommitted changes | `env MUTATION=partial-ack-resends ./batching_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-13 20:39 | bb0faf1 | uncommitted changes | `env MUTATION=propose-ignores-in-flight ./batching_test` | 3 | 0 | 3 | 1x3 | 0 | Darwin arm64 |
