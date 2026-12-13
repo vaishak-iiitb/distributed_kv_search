@@ -1,7 +1,10 @@
 #include "raft/persistence.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <mutex>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -300,6 +303,84 @@ void test_log_store_appends_after_torn_tail_survive_restart() {
     remove_if_exists(path);
 }
 
+// M3b: AppendBatch writes several records with one write(). A crash can
+// cut that write anywhere; replay must keep the whole records before the
+// cut and drop the rest (each record has its own checksum).
+void test_log_store_batch_cut_mid_batch_replays_prefix() {
+    const std::string path = "persistence_test_log_batch_cut.bin";
+    remove_if_exists(path);
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.AppendBatch({{1, "first"}, {1, "second"}, {1, "third"}}, /*sync=*/true));
+        CHECK(store.written_records() == 3 && store.durable_records() == 3);
+    }
+    // Record = 4 (checksum) + 8 (term) + 4 (length) + command bytes.
+    const std::uintmax_t first = 16 + 5;
+    const std::uintmax_t second = 16 + 6;
+    CHECK(std::filesystem::file_size(path) == first + second + 16 + 5);
+    std::filesystem::resize_file(path, first + second / 2);  // the cut lands inside "second"
+    {
+        raft::PersistedLogStore store(path);
+        std::vector<std::string> replayed;
+        CHECK(store.Replay([&](raft::Term, const std::string& c) { replayed.push_back(c); }) == 1);
+        CHECK(replayed.size() == 1 && replayed[0] == "first");
+        CHECK(store.AppendBatch({{2, "after"}}, /*sync=*/true));
+    }
+    {
+        raft::PersistedLogStore store(path);
+        std::vector<std::string> replayed;
+        CHECK(store.Replay([&](raft::Term, const std::string& c) { replayed.push_back(c); }) == 2);
+        CHECK(replayed.size() == 2 && replayed[1] == "after");
+    }
+    remove_if_exists(path);
+}
+
+// M3b: records written with sync == false are not durable until
+// SyncAppended, and concurrent SyncAppended callers all return with their
+// records durable (sharing fsyncs where they overlap).
+void test_log_store_sync_appended_makes_written_records_durable() {
+    const std::string path = "persistence_test_log_sync_appended.bin";
+    remove_if_exists(path);
+    {
+        raft::NodeCounters counters;
+        raft::PersistedLogStore store(path);
+        store.SetCounters(&counters);
+        CHECK(store.AppendBatch({{1, "a"}, {1, "b"}}, /*sync=*/false));
+        CHECK(store.written_records() == 2);
+        CHECK(store.durable_records() == 0);
+        CHECK(counters.fsyncs.load() == 0);
+        CHECK(store.SyncAppended());
+        CHECK(store.durable_records() == 2);
+        CHECK(counters.fsyncs.load() == 1);
+        CHECK(store.SyncAppended());  // nothing new: no fsync
+        CHECK(counters.fsyncs.load() == 1);
+
+        // Appends are serialised by the caller (the node's mutex); syncs are not.
+        std::mutex append_mutex;
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < 25; ++i) {
+                    {
+                        std::lock_guard<std::mutex> lock(append_mutex);
+                        CHECK(store.AppendBatch({{1, std::to_string(t) + ":" + std::to_string(i)}}, false));
+                    }
+                    CHECK(store.SyncAppended());
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        CHECK(store.written_records() == 202);
+        CHECK(store.durable_records() == 202);
+        CHECK(counters.fsyncs.load() <= 201);
+    }
+    {
+        raft::PersistedLogStore store(path);
+        CHECK(store.Replay([](raft::Term, const std::string&) {}) == 202);
+    }
+    remove_if_exists(path);
+}
+
 int main() {
     test_term_vote_missing_file_returns_nullopt();
     test_term_vote_round_trip_with_vote();
@@ -315,6 +396,8 @@ int main() {
     test_log_store_rewrite_replaces_contents();
     test_log_store_rewrite_of_empty_log_empties_file();
     test_log_store_appends_after_torn_tail_survive_restart();
+    test_log_store_batch_cut_mid_batch_replays_prefix();
+    test_log_store_sync_appended_makes_written_records_durable();
 
     if (g_failures == 0) {
         std::printf("persistence_test: all checks passed\n");

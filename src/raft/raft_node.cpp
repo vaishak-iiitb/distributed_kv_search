@@ -1,5 +1,7 @@
 #include "raft/raft_node.h"
 
+#include <cstdio>
+
 #include <chrono>
 #include <thread>
 #include <type_traits>
@@ -399,29 +401,57 @@ RaftNode::ProposeWaitResult RaftNode::WaitForCommit(
     return result;
 }
 
-RaftNode::ProposeWaitResult RaftNode::ProposePutAndWait(ClientId client_id,
-                                                         SequenceNum sequence_num,
-                                                         const std::string& key,
-                                                         const std::string& value,
-                                                         Duration timeout) {
+RaftNode::ProposeWaitResult RaftNode::ProposeDeferredAndWait(
+    const std::function<PersistentRaftNode::DurableProposeResult()>& propose_locked,
+    Duration timeout) {
     PersistentRaftNode::DurableProposeResult durable;
     Term proposed_term = 0;
     LogIndex proposed_index = 0;
     {
         std::lock_guard<std::mutex> lock(node_mutex_);
-        durable = node_.ProposePut(client_id, sequence_num, key, value);
+        // M3b, group commit: write the entry now, fsync it below, outside
+        // node_mutex_, so other proposals, acks and heartbeats are not held
+        // up behind this fsync and one fsync can cover many proposals.
+        node_.SetDeferLeaderFsync(true);
+        durable = propose_locked();
+        node_.SetDeferLeaderFsync(false);
         if (!durable.persisted || !durable.result.accepted) {
             ProposeWaitResult result;
             result.durable = std::move(durable);
-            return result;  // nothing to wait for — not leader, or persist failed
+            return result;  // nothing to wait for — not leader, or the write failed
         }
         proposed_term = node_.state().current_term;
         proposed_index = durable.result.index;
         state_changed_cv_.notify_all();
     }
+    // Followers get the entry before our own fsync has finished (Raft thesis
+    // §10.2.1); the commit rule counts our copy only once it is durable.
     DispatchAndSend(durable.result.to_send);
 
+    if (node_.SyncLog()) {
+        HandleResult committed;
+        {
+            std::lock_guard<std::mutex> lock(node_mutex_);
+            committed = node_.OnLogDurable(cluster_size_);
+            state_changed_cv_.notify_all();
+        }
+        DispatchAndSend(committed);
+    } else {
+        // Our copy is not durable, so we never count it; the entry can still
+        // commit on the followers' acks alone.
+        std::fprintf(stderr, "RaftNode %u: fsync of the Raft log failed\n", config_.self_id);
+    }
+
     return WaitForCommit(proposed_term, proposed_index, timeout, std::move(durable));
+}
+
+RaftNode::ProposeWaitResult RaftNode::ProposePutAndWait(ClientId client_id,
+                                                         SequenceNum sequence_num,
+                                                         const std::string& key,
+                                                         const std::string& value,
+                                                         Duration timeout) {
+    return ProposeDeferredAndWait(
+        [&] { return node_.ProposePut(client_id, sequence_num, key, value); }, timeout);
 }
 
 RaftNode::ProposeWaitResult RaftNode::ProposePutIfNewerAndWait(ClientId client_id,
@@ -430,48 +460,17 @@ RaftNode::ProposeWaitResult RaftNode::ProposePutIfNewerAndWait(ClientId client_i
                                                                  std::uint64_t version,
                                                                  const std::string& value,
                                                                  Duration timeout) {
-    PersistentRaftNode::DurableProposeResult durable;
-    Term proposed_term = 0;
-    LogIndex proposed_index = 0;
-    {
-        std::lock_guard<std::mutex> lock(node_mutex_);
-        durable = node_.ProposePutIfNewer(client_id, sequence_num, key, version, value);
-        if (!durable.persisted || !durable.result.accepted) {
-            ProposeWaitResult result;
-            result.durable = std::move(durable);
-            return result;
-        }
-        proposed_term = node_.state().current_term;
-        proposed_index = durable.result.index;
-        state_changed_cv_.notify_all();
-    }
-    DispatchAndSend(durable.result.to_send);
-
-    return WaitForCommit(proposed_term, proposed_index, timeout, std::move(durable));
+    return ProposeDeferredAndWait(
+        [&] { return node_.ProposePutIfNewer(client_id, sequence_num, key, version, value); },
+        timeout);
 }
 
 RaftNode::ProposeWaitResult RaftNode::ProposeDeleteAndWait(ClientId client_id,
                                                             SequenceNum sequence_num,
                                                             const std::string& key,
                                                             Duration timeout) {
-    PersistentRaftNode::DurableProposeResult durable;
-    Term proposed_term = 0;
-    LogIndex proposed_index = 0;
-    {
-        std::lock_guard<std::mutex> lock(node_mutex_);
-        durable = node_.ProposeDelete(client_id, sequence_num, key);
-        if (!durable.persisted || !durable.result.accepted) {
-            ProposeWaitResult result;
-            result.durable = std::move(durable);
-            return result;
-        }
-        proposed_term = node_.state().current_term;
-        proposed_index = durable.result.index;
-        state_changed_cv_.notify_all();
-    }
-    DispatchAndSend(durable.result.to_send);
-
-    return WaitForCommit(proposed_term, proposed_index, timeout, std::move(durable));
+    return ProposeDeferredAndWait([&] { return node_.ProposeDelete(client_id, sequence_num, key); },
+                                  timeout);
 }
 
 bool RaftNode::Get(const std::string& key, std::string* out_value) {

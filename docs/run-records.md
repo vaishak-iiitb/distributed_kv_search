@@ -79,3 +79,11 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-13 07:43 | 0e667dd | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 33 | Darwin arm64 |
 | 2026-12-13 07:44 | 11f41be | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 82 | Darwin arm64 |
 | 2026-12-13 07:51 | 28a0811 | uncommitted changes | `./multi_shard_test` | 20 | 20 | 0 | 0x20 | 393 | Darwin arm64 |
+| 2026-12-13 09:42 | cddfc0e | uncommitted changes | `./group_commit_test` | 20 | 20 | 0 | 0x20 | 147 | Darwin arm64 |
+| 2026-12-13 09:42 | cddfc0e | uncommitted changes | `./durable_commit_test` | 20 | 20 | 0 | 0x20 | 0 | Darwin arm64 |
+| 2026-12-13 09:43 | cddfc0e | uncommitted changes | `./raft_node_cluster_test` | 20 | 20 | 0 | 0x20 | 35 | Darwin arm64 |
+| 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./read_after_failover_test` | 20 | 20 | 0 | 0x20 | 124 | Darwin arm64 |
+| 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./metadata_group_test` | 20 | 20 | 0 | 0x20 | 35 | Darwin arm64 |
+| 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./single_node_test` | 20 | 20 | 0 | 0x20 | 6 | Darwin arm64 |
+| 2026-12-13 09:45 | cddfc0e | uncommitted changes | `./persistent_node_test` | 20 | 20 | 0 | 0x20 | 0 | Darwin arm64 |
+| 2026-12-13 09:52 | cddfc0e | uncommitted changes | `build/multi_shard_test build` | 20 | 20 | 0 | 0x20 | 385 | Darwin arm64 |

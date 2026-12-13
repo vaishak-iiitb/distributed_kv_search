@@ -16,3 +16,6 @@ test_line_client
 linearizability_cluster_test
 single_node_test
 timer_reset_test
+durable_commit_test
+group_commit_test
+persistence_test

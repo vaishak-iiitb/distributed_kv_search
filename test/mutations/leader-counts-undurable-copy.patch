@@ -1,0 +1,12 @@
+--- a/src/raft/state_machine.cpp	2026-12-13 15:10:52
++++ b/src/raft/state_machine.cpp	2026-12-13 15:10:52
+@@ -66,8 +66,7 @@
+                                  HandleResult& result) {
+     std::vector<LogIndex> positions;
+     // The leader itself, counted only as far as its copy is durable (M3b).
+-    positions.push_back(std::min(state.log.last_index(),
+-                                 state.self_durable_index.value_or(state.log.last_index())));
++    positions.push_back(state.log.last_index());  // MUTATION: counts an undurable copy
+     for (const auto& [peer, match] : state.match_index) {
+         (void)peer;
+         positions.push_back(match);

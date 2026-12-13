@@ -65,7 +65,9 @@ void advance_commit(RaftState& state, LogIndex new_commit_index,
 void maybe_advance_leader_commit(RaftState& state, std::size_t cluster_size,
                                  HandleResult& result) {
     std::vector<LogIndex> positions;
-    positions.push_back(state.log.last_index());  // the leader itself
+    // The leader itself, counted only as far as its copy is durable (M3b).
+    positions.push_back(std::min(state.log.last_index(),
+                                 state.self_durable_index.value_or(state.log.last_index())));
     for (const auto& [peer, match] : state.match_index) {
         (void)peer;
         positions.push_back(match);
@@ -328,6 +330,12 @@ HandleResult handle(RaftState& state, NodeId from, const Event& event,
             }
         },
         event);
+}
+
+HandleResult on_leader_log_durable(RaftState& state, std::size_t cluster_size) {
+    HandleResult result;
+    if (state.role == Role::kLeader) maybe_advance_leader_commit(state, cluster_size, result);
+    return result;
 }
 
 ProposeResult propose(RaftState& state, std::string command) {

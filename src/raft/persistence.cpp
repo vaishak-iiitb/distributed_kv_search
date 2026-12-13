@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -72,12 +74,27 @@ bool UnsafeNoFsync() {
     return unsafe;
 }
 
+// TEST ONLY (Phase 5, M3b). KV_TEST_FSYNC_DELAY_US=<n> sleeps n microseconds
+// before every Raft fsync, to model a slow disk (a laptop SSD with
+// F_FULLFSYNC, or a network disk, takes milliseconds per fsync). Group commit
+// only pays off when fsyncs are slow enough to overlap, and this machine's
+// plain fsync is not; group_commit_test uses the knob to test coalescing
+// deterministically. Read once per process.
+void SlowFsyncForTest() {
+    static const long delay_us = [] {
+        const char* v = std::getenv("KV_TEST_FSYNC_DELAY_US");
+        return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+    }();
+    if (delay_us > 0) std::this_thread::sleep_for(std::chrono::microseconds(delay_us));
+}
+
 bool FsyncPath(const std::string& path) {
 #if defined(_WIN32)
     (void)path;
     return true;
 #else
     if (UnsafeNoFsync()) return true;
+    SlowFsyncForTest();
     FILE* f = std::fopen(path.c_str(), "rb+");
     if (!f) return false;
     const bool ok = (std::fflush(f) == 0) && (::fsync(fileno(f)) == 0);
@@ -194,6 +211,7 @@ bool PersistedLogStore::AppendBatch(const std::vector<LogEntry>& entries, bool s
         NodeCounters::Add(counters_->log_writes);
     }
     if (sync) {
+        if (!UnsafeNoFsync()) SlowFsyncForTest();
         if (!UnsafeNoFsync() && ::fsync(fd_) != 0) return false;
         CountFsync();
         durable_ = written_.load();  // fsync covers every earlier write too
@@ -202,32 +220,41 @@ bool PersistedLogStore::AppendBatch(const std::vector<LogEntry>& entries, bool s
 }
 
 bool PersistedLogStore::SyncAppended() {
-    std::lock_guard<std::mutex> one_syncer(sync_mutex_);
-    std::uint64_t target = 0;
-    std::uint64_t generation = 0;
-    int fd = -1;
-    {
-        std::lock_guard<std::mutex> lock(file_mutex_);
-        target = written_.load();
+    std::unique_lock<std::mutex> lock(file_mutex_);
+    const std::uint64_t target = written_.load();
+    const std::uint64_t generation = generation_;
+    for (;;) {
+        // After a Rewrite the file our records were in is gone; Rewrite
+        // itself made the new file durable and set durable_.
+        if (generation_ != generation) return true;
         if (durable_.load() >= target) return true;  // an earlier fsync covered us
-        generation = generation_;
-        if (fd_ < 0) return false;
-        // A duplicate shares the open file, so fsync on it syncs the same
-        // file; and Rewrite may close fd_ while we are in fsync below.
-        fd = ::dup(fd_);
-        if (fd < 0) return false;
+        if (!sync_in_progress_) break;
+        sync_done_.wait(lock);  // that fsync may cover us; look again when it ends
     }
-    // The fsync runs without file_mutex_: appends continue meanwhile and are
-    // covered by the NEXT sync, not this one (target was read above).
-    const bool ok = UnsafeNoFsync() || ::fsync(fd) == 0;
-    ::close(fd);
-    if (!ok) return false;
-    std::lock_guard<std::mutex> lock(file_mutex_);
-    CountFsync();
-    // After a Rewrite the file synced here is gone; Rewrite itself made the
-    // new file durable and set durable_.
-    if (generation == generation_ && target > durable_.load()) durable_ = target;
-    return true;
+    sync_in_progress_ = true;
+    // Cover everything written so far, not only our own records: the
+    // callers waiting above are released by this one fsync.
+    const std::uint64_t covering = written_.load();
+    // A duplicate shares the open file, so fsync on it syncs the same file;
+    // and Rewrite may close fd_ while we are in fsync below.
+    const int fd = fd_ < 0 ? -1 : ::dup(fd_);
+    bool ok = false;
+    if (fd >= 0) {
+        // The fsync runs without file_mutex_: appends continue meanwhile and
+        // are covered by the NEXT sync, not this one.
+        lock.unlock();
+        if (!UnsafeNoFsync()) SlowFsyncForTest();
+        ok = UnsafeNoFsync() || ::fsync(fd) == 0;
+        ::close(fd);
+        lock.lock();
+        if (ok) {
+            CountFsync();
+            if (generation == generation_ && covering > durable_.load()) durable_ = covering;
+        }
+    }
+    sync_in_progress_ = false;
+    sync_done_.notify_all();  // a failed fsync: each waiter tries its own
+    return ok;
 }
 
 void PersistedLogStore::CountFsync() const {

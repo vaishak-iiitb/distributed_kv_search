@@ -16,8 +16,8 @@ only grows. Each is a relaxed atomic, incremented where the work happens:
 
 | Counter | Incremented in |
 | --- | --- |
-| `fsyncs` | `TermVoteStore::Save`, `PersistedLogStore::Append` / `Rewrite`, after a successful fsync |
-| `log_records_written`, `log_writes` | `PersistedLogStore::Append`, one record per call today (M3b makes one write carry many records) |
+| `fsyncs` | `TermVoteStore::Save`, `PersistedLogStore::AppendBatch` / `SyncAppended` / `Rewrite`, after a successful fsync |
+| `log_records_written`, `log_writes` | `PersistedLogStore::AppendBatch`: records, and `write()` calls (one per batch since M3b) |
 | `proposals` | `PersistentRaftNode::Propose`, after the entry is persisted |
 | `entries_applied` | `PersistentRaftNode::ApplyCommitted`, per entry, including the leader's no-ops |
 | `append_entries_sent`, `append_entries_empty`, `entries_sent` | `RaftNode::SendTo`, the one path every outgoing AppendEntries takes |
@@ -45,3 +45,95 @@ and at the end of the measured window. It adds three columns to its CSV:
 `client_server_test` checks STATS on a leader and on a follower. Without
 the command, the test's STATS checks fail, because the node answers `ERROR`
 to the unknown verb.
+
+## M3b. Group commit
+
+### What changed
+
+Before M3b, a proposal wrote its log entry and fsync'd it while holding the
+node mutex. N concurrent proposals cost N fsyncs, one after another. While
+each fsync ran, nothing else could run: no acks, no heartbeats, no reads.
+
+Now:
+
+- `PersistedLogStore` keeps the log file open. `AppendBatch(entries, sync)`
+  writes any number of records with one `write()`, and fsyncs only if
+  `sync` is set. `SyncAppended()` fsyncs everything written so far.
+- A leader's `Propose*AndWait` writes the entry under the node mutex and
+  sends it to the followers. Then it calls `SyncLog()` outside the mutex.
+  One fsync covers every record written before it started. Callers that
+  arrive while an fsync is running wait for it to end, then check again.
+  If that fsync did not cover them, one of them starts the next fsync,
+  which covers all of them.
+- Raft thesis §10.2.1 allows the leader to send entries before its own
+  fsync, but not to count its own copy toward a majority until that copy is
+  durable. `RaftState::self_durable_index` holds how far the copy is
+  durable. `maybe_advance_leader_commit` counts the leader only up to that
+  index. `on_leader_log_durable` re-runs the commit rule once an fsync
+  finishes. The pure-core tests are in `durable_commit_test`.
+- A follower still fsyncs before it acks. It now does one fsync for all of
+  a request's entries, not one per entry.
+- A torn batch is a torn tail (Bug I, [torn-tail.md](torn-tail.md)). Every
+  record in a batch has its own checksum, so replay keeps the whole records
+  before the cut. `persistence_test` covers this: it cuts a 3-record batch
+  inside the second record and checks that replay keeps exactly the first.
+
+#### The first version did not share fsyncs
+
+The first version serialised the fsyncs with a plain mutex: take the
+mutex, return if already covered, otherwise fsync. Under load it barely
+shared fsyncs. On a single-node group with a 2 ms fsync it did 0.79 and
+0.67 fsyncs per proposal in two runs.
+
+A sample profile showed why. 15 of the 16 proposer threads spent about 93%
+of their time waiting for that mutex. A macOS mutex is not FIFO. A thread
+whose record an fsync had already covered could lose the mutex to a
+newcomer and then wait out the newcomer's whole 2 ms fsync before it could
+return. While it waited it was not proposing, so few records were ready
+for each fsync.
+
+The fix is a condition variable. Every fsync that finishes wakes all
+waiters at once. Each covered waiter returns immediately, and each fsync
+covers everything written up to the moment it starts. The mutation
+`group-sync-own-records-only` makes each fsync cover only its caller's
+records, and the single-node case of `group_commit_test` is meant to catch
+it.
+
+### Results
+
+`group_commit_test` runs 16 threads × 100 `ProposePutAndWait` with a 2 ms
+delay added before every Raft fsync (`KV_TEST_FSYNC_DELAY_US`, test-only),
+which stands in for a slow disk:
+
+| Group | fsyncs per proposal, before M3b | after M3b |
+| --- | --- | --- |
+| 1 node | 1.00 (1,600 of 1,600, 3 runs) | 0.12 (200 of 1,600, 3 runs) |
+| 3 nodes, leader | 1.00 (1,600 of 1,600, 3 runs) | 0.99 (1,585–1,586 of 1,600, 3 runs) |
+
+"Before" is this same test built against cddfc0e, the commit before M3b.
+On that build the single-node check `fsyncs * 2 < proposals` fails in all
+3 runs. After M3b the single-node case does exactly 200 fsyncs: one per
+round of 16 concurrent proposals, every one of them covered by a single
+fsync.
+
+`group_commit_test`, `durable_commit_test`, `persistent_node_test`,
+`single_node_test`, `raft_node_cluster_test`, `read_after_failover_test`,
+`metadata_group_test` and `multi_shard_test` each passed 20 of 20 runs on
+the M3b tree ([run-records.md](../run-records.md)). Under ThreadSanitizer,
+`scripts/run_tsan_tests.sh` passes all 17 listed tests with no reports (persistence_test, whose new SyncAppended case runs 8 threads, was added and run on its own).
+`group_commit_test` and `durable_commit_test` are now on that list.
+
+On a 3-node group the leader's fsyncs barely overlap. M2 found the reason
+([sharding-scaling.md](sharding-scaling.md)): every proposal sends its own
+one-entry AppendEntries, the sends get reordered, and each follower fsyncs
+before it acks. Followers can therefore commit only about one entry per
+follower fsync. So commits arrive about one per fsync, and the leader's
+next fsync seldom has more than one new record to cover. The test checks
+only that the leader does at most one fsync per proposal, and prints the
+ratio. Batching AppendEntries (M3c) is what lets the followers keep up, so
+its numbers go here once M3c is done.
+
+The other checks in `group_commit_test` hold in both groups. All 1,600
+writes commit. Every write reaches every node. After all nodes restart,
+the writes are still readable through `GetFromLeader`, so deferring the
+fsync lost nothing that had been acknowledged.

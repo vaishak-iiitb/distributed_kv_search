@@ -53,13 +53,32 @@ public:
 
     bool Get(const std::string& key, std::string* out_value);
 
+    // Phase 5 (M3b, group commit). While set, a proposal on the leader
+    // writes its entry to the log file but does NOT fsync it: the caller
+    // (RaftNode) sends the entry to followers first and then calls SyncLog
+    // and OnLogDurable. Followers, votes, truncation and the no-op always
+    // fsync before they act, as before.
+    void SetDeferLeaderFsync(bool defer) { defer_leader_fsync_ = defer; }
+
+    // M3b. fsyncs every log record written so far, sharing one fsync among
+    // all callers that arrive while one is running. Thread-safe and meant to
+    // be called WITHOUT the caller's node lock (it touches only the log
+    // store, which has its own locks). False if fsync failed.
+    bool SyncLog() { return log_store_.SyncAppended(); }
+
+    // M3b. Call under the node lock after SyncLog: records how far the
+    // log is now durable and, on a leader, commits and applies whatever that
+    // completes. The returned to_apply has already been applied.
+    HandleResult OnLogDurable(std::size_t cluster_size);
+
     // Phase 5 (M3a): this node's counters (STATS). Safe to read from any
     // thread; RaftNode and ClientServer add their own counts to the same set.
     NodeCounters& counters() { return counters_; }
 
 private:
     bool PersistTermVoteIfChanged(Term old_term, std::optional<NodeId> old_voted_for);
-    bool PersistNewLogEntries(LogIndex old_log_size);
+    bool PersistNewLogEntries(LogIndex old_log_size, bool sync = true);
+    void RefreshDurableIndex();
     void ApplyCommitted(const std::vector<LogEntry>& to_apply);
     void ApplyPutIfNewer(const Command& cmd);
 
@@ -74,6 +93,7 @@ private:
     std::map<ClientId, SequenceNum> last_applied_seq_;
 
     NodeCounters counters_;
+    bool defer_leader_fsync_ = false;
 };
 
 }  // namespace raft

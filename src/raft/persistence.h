@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -84,11 +85,15 @@ private:
     NodeCounters* counters_ = nullptr;
 
     // M3b. fd_ is opened lazily for appending and reopened by Rewrite.
-    // file_mutex_ guards fd_ and generation_ (and orders updates of the two
-    // counts). sync_mutex_ lets one SyncAppended run at a time; the others
-    // queue behind it and usually find their records already durable.
+    // file_mutex_ guards fd_, generation_ and sync_in_progress_ (and orders
+    // updates of the two counts). One SyncAppended fsyncs at a time; callers
+    // that arrive meanwhile wait on sync_done_ and are all released together
+    // when an fsync covers them. (A plain mutex around the fsync is not
+    // enough: it is not FIFO, so a caller already covered could wait behind
+    // a newcomer's whole fsync, and the fsyncs stopped being shared.)
     std::mutex file_mutex_;
-    std::mutex sync_mutex_;
+    std::condition_variable sync_done_;
+    bool sync_in_progress_ = false;
     int fd_ = -1;
     std::uint64_t generation_ = 0;  // bumped by Rewrite: a sync of an older file counts for nothing
     mutable std::atomic<std::uint64_t> written_{0};

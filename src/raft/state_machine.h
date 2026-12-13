@@ -50,6 +50,14 @@ struct RaftState {
     // when the leader alone is a majority. 0 = not known yet, in which case
     // propose() behaves as before and commits only on acks.
     std::size_t known_cluster_size = 0;
+
+    // Phase 5 (M3b, group commit). The highest log index this node has made
+    // durable (fsync'd). A leader counts its OWN copy toward a majority only
+    // up to here: it may send entries to followers before its own fsync has
+    // finished (Raft thesis §10.2.1), but until then its copy can still be
+    // lost in a crash. Unset = the whole log is durable, which is what the
+    // pure-core tests and FakeCluster assume (and what was true before M3b).
+    std::optional<LogIndex> self_durable_index;
 };
 
 struct TermUpdateResult {
@@ -101,5 +109,11 @@ struct ProposeResult {
 };
 
 ProposeResult propose(RaftState& state, std::string command);
+
+// Phase 5 (M3b). Call after raising state.self_durable_index: on a leader,
+// re-runs the commit rule (its own copy may now complete a majority, e.g.
+// in a single-node group or when followers acked first). Returns any newly
+// committed entries in to_apply. On a non-leader it does nothing.
+HandleResult on_leader_log_durable(RaftState& state, std::size_t cluster_size);
 
 }  // namespace raft

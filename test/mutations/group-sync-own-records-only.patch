@@ -1,0 +1,11 @@
+--- a/src/raft/persistence.cpp	2026-12-13 15:10:52
++++ b/src/raft/persistence.cpp	2026-12-13 15:10:52
+@@ -234,7 +234,7 @@
+     sync_in_progress_ = true;
+     // Cover everything written so far, not only our own records: the
+     // callers waiting above are released by this one fsync.
+-    const std::uint64_t covering = written_.load();
++    const std::uint64_t covering = target;  // MUTATION: covers only our own records
+     // A duplicate shares the open file, so fsync on it syncs the same file;
+     // and Rewrite may close fd_ while we are in fsync below.
+     const int fd = fd_ < 0 ? -1 : ::dup(fd_);

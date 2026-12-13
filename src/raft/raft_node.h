@@ -158,6 +158,13 @@ private:
 
     // Step 9c: shared by both *_AndWait methods — see design notes §3.1.
     // Caller must NOT hold node_mutex_ when calling this.
+    // Phase 5 (M3b): the shared body of the *_AndWait proposals. Runs
+    // `propose_locked` under node_mutex_ with the leader's fsync deferred,
+    // sends, group-fsyncs outside the mutex, then waits for the commit.
+    ProposeWaitResult ProposeDeferredAndWait(
+        const std::function<PersistentRaftNode::DurableProposeResult()>& propose_locked,
+        Duration timeout);
+
     ProposeWaitResult WaitForCommit(Term proposed_term, LogIndex proposed_index,
                                     Duration timeout,
                                     PersistentRaftNode::DurableProposeResult durable);

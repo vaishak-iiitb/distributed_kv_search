@@ -36,14 +36,29 @@ bool PersistentRaftNode::PersistTermVoteIfChanged(
     return term_store_.Save(to_save);
 }
 
-bool PersistentRaftNode::PersistNewLogEntries(LogIndex old_log_size) {
+bool PersistentRaftNode::PersistNewLogEntries(LogIndex old_log_size, bool sync) {
+    // M3b: all new entries in ONE write and (if sync) ONE fsync, instead of
+    // one fsync per entry. No new entries: nothing to write, nothing to sync.
+    if (state_.log.last_index() <= old_log_size) return true;
+    std::vector<LogEntry> entries;
+    entries.reserve(state_.log.last_index() - old_log_size);
     for (LogIndex i = old_log_size + 1; i <= state_.log.last_index(); ++i) {
         const auto entry = state_.log.at(i);
-        if (!entry || !log_store_.Append(entry->term, entry->command)) {
-            return false;
-        }
+        if (!entry) return false;
+        entries.push_back(*entry);
     }
-    return true;
+    return log_store_.AppendBatch(entries, sync);
+}
+
+void PersistentRaftNode::RefreshDurableIndex() {
+    state_.self_durable_index = static_cast<LogIndex>(log_store_.durable_records());
+}
+
+HandleResult PersistentRaftNode::OnLogDurable(std::size_t cluster_size) {
+    RefreshDurableIndex();
+    HandleResult result = on_leader_log_durable(state_, cluster_size);
+    ApplyCommitted(result.to_apply);
+    return result;
 }
 
 // Flag #3. A version max-register: the key ends up holding the value with
@@ -108,6 +123,7 @@ PersistentRaftNode::DurableResult PersistentRaftNode::Handle(
     const std::optional<NodeId> old_voted_for = state_.voted_for;
     const LogIndex old_log_size = state_.log.last_index();
 
+    RefreshDurableIndex();  // M3b: the commit rule counts our copy only this far
     HandleResult result = handle(state_, from, event, cluster_size);
 
     if (!PersistTermVoteIfChanged(old_term, old_voted_for)) {
@@ -121,6 +137,15 @@ PersistentRaftNode::DurableResult PersistentRaftNode::Handle(
     } else if (!PersistNewLogEntries(old_log_size)) {
         return DurableResult{HandleResult{}, /*persisted=*/false};
     }
+    // M3b: a node that is not leader must never acknowledge an entry that
+    // is not durable. If it wrote entries as leader without fsync (group
+    // commit) and has just stepped down, they may still be unsynced, and a
+    // success reply can cover them even when this request carried none.
+    if (state_.role != Role::kLeader &&
+        log_store_.durable_records() < log_store_.written_records() && !log_store_.SyncAppended()) {
+        return DurableResult{HandleResult{}, /*persisted=*/false};
+    }
+    RefreshDurableIndex();
 
     ApplyCommitted(result.to_apply);
 
@@ -135,12 +160,19 @@ PersistentRaftNode::DurableProposeResult PersistentRaftNode::Propose(std::string
         return DurableProposeResult{std::move(result), /*persisted=*/true};
     }
 
-    if (!PersistNewLogEntries(old_log_size)) {
+    if (!PersistNewLogEntries(old_log_size, /*sync=*/!defer_leader_fsync_)) {
         return DurableProposeResult{ProposeResult{}, /*persisted=*/false};
     }
     NodeCounters::Add(counters_.proposals);
 
     ApplyCommitted(result.to_send.to_apply);
+    if (!defer_leader_fsync_ && state_.known_cluster_size > 0) {
+        // Synced now: our own copy may complete a majority (a 1-node group).
+        // known_cluster_size == 0 means handle() never ran, so the group size
+        // is unknown; the commit rule must not guess it.
+        HandleResult now_durable = OnLogDurable(state_.known_cluster_size);
+        for (auto& e : now_durable.to_apply) result.to_send.to_apply.push_back(std::move(e));
+    }
 
     return DurableProposeResult{std::move(result), /*persisted=*/true};
 }
