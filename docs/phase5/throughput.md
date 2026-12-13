@@ -94,10 +94,22 @@ for each fsync.
 
 The fix is a condition variable. Every fsync that finishes wakes all
 waiters at once. Each covered waiter returns immediately, and each fsync
-covers everything written up to the moment it starts. The mutation
-`group-sync-own-records-only` makes each fsync cover only its caller's
-records, and the single-node case of `group_commit_test` is meant to catch
-it.
+covers everything written up to the moment it starts.
+
+Mutations ([mutations.md](../mutations.md)):
+
+- `group-sync-plain-mutex` puts the plain mutex back. `group_commit_test`
+  kills it in 3 of 3 runs: the single-node case gets 0.84, 0.88 and 0.91
+  fsyncs per proposal, and the check `fsyncs * 2 < proposals` fails.
+- `leader-counts-undurable-copy` makes the leader count its own copy up to
+  `last_index` before that copy is durable. `durable_commit_test` kills it
+  in 3 of 3 runs.
+- `group-sync-own-records-only` SURVIVED all 3 runs of `group_commit_test`.
+  With this mutation, an fsync covers only the records written when its
+  caller arrived, not the ones written until the fsync starts. The gap
+  between those two moments is a few microseconds, so in practice it is
+  not a different program. Its row stays in mutations.md as a mutation
+  this test does not detect.
 
 ### Results
 

@@ -94,3 +94,6 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-12 17:28 | 2d03112 | uncommitted changes | `env MUTATION=readindex-off ./node_kill 11 60 /private/tmp/claude-501/s/500636959547/scratchpad/nk-mut .` | 2 | 2 | 0 | 0x2 | 123 | Darwin arm64 |
 | 2026-12-13 08:21 | 0ad5e08 | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistent_node_test` | 3 | 0 | 3 | 1x3 | 2 | Darwin arm64 |
 | 2026-12-13 08:21 | 0ad5e08 | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistence_test` | 3 | 0 | 3 | 1x3 | 0 | Darwin arm64 |
+| 2026-12-13 09:53 | 9b6b0d9 | uncommitted changes | `env MUTATION=leader-counts-undurable-copy ./durable_commit_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-13 09:54 | 9b6b0d9 | uncommitted changes | `env MUTATION=group-sync-own-records-only ./group_commit_test` | 3 | 3 | 0 | 0x3 | 26 | Darwin arm64 |
+| 2026-12-13 09:54 | 13859c3 | uncommitted changes | `env MUTATION=group-sync-plain-mutex ./group_commit_test` | 3 | 0 | 3 | 1x3 | 34 | Darwin arm64 |
