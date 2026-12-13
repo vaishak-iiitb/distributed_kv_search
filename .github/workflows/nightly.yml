@@ -1,0 +1,52 @@
+# Slow checks: flake loops and a chaos seed. Weekly (Sunday 03:17 UTC) and
+# on demand. Results are uploaded as artifacts; nothing is committed back.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "chaos seed"
+        default: "1"
+
+jobs:
+  flake-loops:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build -j"$(nproc)"
+      - name: multi_shard_test x20
+        run: tools/flake_loop.sh 20
+      - name: concurrent integration tests x20 each
+        working-directory: build
+        run: |
+          fail=0
+          for t in read_after_failover_test raft_node_cluster_test metadata_group_test linearizability_cluster_test; do
+            pass=0
+            for i in $(seq 1 20); do
+              if ./$t > "$t.$i.log" 2>&1; then pass=$((pass+1)); else echo "$t run $i failed"; tail -n 40 "$t.$i.log"; fi
+            done
+            echo "$t: $pass/20"
+            [ "$pass" -eq 20 ] || fail=1
+          done
+          exit $fail
+
+  chaos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chaos, both tests, 120 s
+        run: scripts/run_chaos.sh "${{ github.event.inputs.seed || '1' }}" 120
+      - name: Upload histories
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-runs
+          path: build/chaos-runs/

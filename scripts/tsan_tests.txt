@@ -1,0 +1,16 @@
+# Tests run under ThreadSanitizer (CI job linux-tsan, and by hand on macOS).
+# These are the tests whose code paths run several threads at once:
+# transport, client server, Raft node, sharding client and the
+# linearizability cluster test. One name per line; '#' starts a comment.
+client_server_test
+raft_transport_test
+raft_node_cluster_test
+metadata_group_test
+shard_node_test
+read_after_failover_test
+read_barrier_test
+deposed_leader_read_test
+test_client_router
+test_raft_group_client
+test_line_client
+linearizability_cluster_test
