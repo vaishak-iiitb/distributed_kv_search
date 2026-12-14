@@ -190,6 +190,22 @@ int main() {
       REQUIRE(sst.AllEntries().empty());
       REQUIRE(sst.Get("k100", &v) == SSTableGetResult::kNotPresent);
     }
+    // The same with a length that runs past the data section but not past
+    // the file: unchecked, the read succeeds and returns a garbage record
+    // made of index and bloom bytes (found when the mutation
+    // sstable-record-length-unchecked survived the case above).
+    {
+      uint64_t index_offset = 0;
+      std::memcpy(&index_offset, good.data() + good.size() - 20, 8);
+      std::string overrun = good;
+      const uint32_t val_len = static_cast<uint32_t>(index_offset);
+      std::memcpy(&overrun[4], &val_len, 4);
+      write(overrun);
+      SSTable sst(kSSTablePath);
+      REQUIRE(sst.ok());
+      REQUIRE(sst.AllEntries().empty());
+      REQUIRE(sst.Get("k100", &v) == SSTableGetResult::kNotPresent);
+    }
 #undef REQUIRE
     std::remove(kSSTablePath);
   }

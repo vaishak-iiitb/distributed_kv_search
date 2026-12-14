@@ -117,3 +117,7 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-14 06:33 | e7be6ed | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistence_test` | 3 | 0 | 3 | 1x3 | 2 | Darwin arm64 |
 | 2026-12-14 06:46 | ff2266f | uncommitted changes | `env MUTATION=heartbeat-starts-no-transfer ./snapshot_install_test` | 3 | 0 | 3 | 1x3 | 62 | Darwin arm64 |
 | 2026-12-14 06:46 | ff2266f | uncommitted changes | `env MUTATION=restore-keeps-short-log ./log_growth_test` | 3 | 0 | 3 | 1x3 | 22 | Darwin arm64 |
+| 2026-12-14 07:50 | 26b02c4 | uncommitted changes | `env MUTATION=wal-torn-tail-not-cut ./test_durability` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
+| 2026-12-14 07:50 | 26b02c4 | uncommitted changes | `env MUTATION=sstable-empty-bloom-accepted ./test_sstable` | 3 | 0 | 3 | 134x3 | 1 | Darwin arm64 |
+| 2026-12-14 07:50 | 26b02c4 | uncommitted changes | `env MUTATION=sstable-record-length-unchecked ./test_sstable` | 3 | 3 | 0 | 0x3 | 4 | Darwin arm64 |
+| 2026-12-14 07:51 | 26b02c4 | uncommitted changes | `env MUTATION=log-replay-length-unchecked ./fuzz_log_replay ../test/unit/fuzz_regressions/fuzz_log_replay` | 3 | 0 | 3 | 134x3 | 1 | Darwin arm64 |
