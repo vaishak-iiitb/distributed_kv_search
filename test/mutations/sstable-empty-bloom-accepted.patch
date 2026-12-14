@@ -1,0 +1,12 @@
+diff --git a/src/storage/sstable.cpp b/src/storage/sstable.cpp
+index e419b18..6e07ac6 100644
+--- a/src/storage/sstable.cpp
++++ b/src/storage/sstable.cpp
+@@ -163,7 +163,6 @@ SSTable::SSTable(const std::string& path)
+   uint32_t byte_len = 0;
+   if (!ReadRaw(in, &num_bits) || !ReadRaw(in, &num_hashes) || !ReadRaw(in, &byte_len)) return;
+   if (bloom_offset + 16 + static_cast<uint64_t>(byte_len) != footer_at) return;
+-  if (byte_len == 0 || num_bits != static_cast<uint64_t>(byte_len) * 8) return;
+   if (num_hashes < 1 || num_hashes > 64) return;
+   std::vector<uint8_t> bits(byte_len);
+   if (!in.read(reinterpret_cast<char*>(bits.data()), byte_len)) return;

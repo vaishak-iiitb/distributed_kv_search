@@ -1,0 +1,13 @@
+diff --git a/src/raft/persistence.cpp b/src/raft/persistence.cpp
+index 3221667..5953aba 100644
+--- a/src/raft/persistence.cpp
++++ b/src/raft/persistence.cpp
+@@ -377,7 +377,7 @@ std::size_t PersistedLogStore::Replay(
+         if (!ReadU32LE(in, command_len)) break;
+ 
+         const long long at = static_cast<long long>(in.tellg());
+-        if (at < 0 || static_cast<long long>(command_len) > file_size - at) break;
++        (void)at;
+         std::string command(command_len, '\0');
+         if (command_len > 0) {
+             in.read(command.data(), static_cast<std::streamsize>(command_len));

@@ -1,0 +1,13 @@
+diff --git a/src/storage/wal.cpp b/src/storage/wal.cpp
+index 256b1a8..7cdcc1e 100644
+--- a/src/storage/wal.cpp
++++ b/src/storage/wal.cpp
+@@ -169,7 +169,7 @@ size_t Wal::Replay(const std::function<void(const WalRecord&)>& callback) {
+   // reached them: writes acknowledged after a crash were lost at the next
+   // restart (with WalSync::kEveryWrite, the standalone server's only copy).
+   // Cut the tail before anything is appended, as the Raft log does (Bug I).
+-  if (file_size > valid) {
++  if (false && file_size > valid) {
+     file_.close();
+     bool ok = ::truncate(path_.c_str(), static_cast<off_t>(valid)) == 0;
+     if (ok && sync_ == WalSync::kEveryWrite) ok = filesync::SyncFd(sync_fd_);
