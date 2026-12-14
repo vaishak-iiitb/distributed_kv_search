@@ -1,6 +1,6 @@
---- a/src/raft/persistent_node.cpp	2026-12-14 11:14:09
-+++ b/src/raft/persistent_node.cpp	2026-12-14 11:14:09
-@@ -61,7 +61,7 @@
+--- a/src/raft/persistent_node.cpp	2026-12-14 12:04:52
++++ b/src/raft/persistent_node.cpp	2026-12-14 12:04:52
+@@ -61,10 +61,10 @@
      // majority of followers stored even if its own copy was not yet durable
      // (M3b), so a crash can lose its log tail but not the snapshot. Entries up
      // to the snapshot are then known only through it.
@@ -8,4 +8,8 @@
 +    if (false && state_.log.last_index() < meta.last_included_index) {  // MUTATION: keeps a log that ends before the snapshot
          state_.log.reset(meta.last_included_index, meta.last_included_term);
          RewriteLogOrDie("restoring a snapshot past the log's end");
-     } else if (meta.last_included_index > state_.log.base_index() &&
+-    } else if (meta.last_included_index > state_.log.base_index() &&
++    } else if (false && meta.last_included_index > state_.log.base_index() &&  // MUTATION (same: this branch also catches a short log)
+                state_.log.term_at(meta.last_included_index) != meta.last_included_term) {
+         // A snapshot installed from a leader, then a crash before the log was
+         // rewritten: the old log disagrees with it, so all of it goes (Raft §7).

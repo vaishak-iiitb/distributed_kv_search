@@ -11,6 +11,8 @@
 //      C must start over and converge.
 //   3. The leader stops in the middle of a transfer. The new leader sends
 //      its own snapshot and C converges.
+//   4. C never answers a request that carries entries, so no rejection
+//      reaches the leader; the leader must still start a transfer.
 
 #include <atomic>
 #include <chrono>
@@ -288,6 +290,35 @@ void test_leader_stops_mid_transfer() {
     RemoveAll();
 }
 
+// No rejection ever reaches the leader: C drops every AppendEntries that
+// carries entries, so the leader's request to C stays "in flight" and, once
+// C's next entry is compacted away, its heartbeats to C go at index 0 and
+// always succeed. Only the leader's per-heartbeat-round check can then
+// notice that C needs a snapshot.
+void test_transfer_starts_without_a_rejection() {
+    RemoveAll();
+    Nodes nodes(kNodes);
+    for (int id = 0; id < kNodes; ++id) Start(nodes, id);
+    CHECK(WaitForLeader(nodes).has_value());
+    const auto l = LeaderWithCDown(nodes);
+    if (!l) return;
+    Start(nodes, kC);
+    nodes[kC]->SetDropFilter([](raft::NodeId, const raft::Message& m, bool outgoing) {
+        const auto* ae = std::get_if<raft::AppendEntriesRequest>(&m);
+        return !outgoing && ae != nullptr && !ae->entries.empty();
+    });
+    std::this_thread::sleep_for(300ms);  // C is known to the leader and caught up (empty log)
+    constexpr int kWrites = 500;
+    CHECK(Write(*nodes[*l], 0, kWrites) == kWrites);
+    const bool installed = WaitUntil([&] { return Installs(*nodes[kC]) >= 1; }, 10000ms);
+    std::printf("no rejection: C installed a snapshot %d (installs %llu, rejections at leader %llu)\n", installed,
+                static_cast<unsigned long long>(Installs(*nodes[kC])),
+                static_cast<unsigned long long>(nodes[*l]->Counters().append_entries_rejected.load()));
+    CHECK(installed);
+    for (int id = 0; id < kNodes; ++id) Stop(nodes, id);
+    RemoveAll();
+}
+
 }  // namespace
 
 int main() {
@@ -295,6 +326,7 @@ int main() {
     test_lagging_follower_installs_a_snapshot();
     test_follower_restarts_mid_transfer();
     test_leader_stops_mid_transfer();
+    test_transfer_starts_without_a_rejection();
     if (g_failures == 0) {
         std::printf("snapshot_install_test: all checks passed\n");
         return 0;
