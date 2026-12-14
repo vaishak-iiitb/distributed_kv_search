@@ -70,6 +70,8 @@ def main(runs):
           f"stopped at the crash and are not counted).")
     for run in runs:
         meta = parse_meta(run)
+        if meta.get("commit", "unknown") == "unknown":
+            meta["dirty"] = "unknown"  # no git where it ran: the count means nothing
         print(f"`{os.path.basename(os.path.normpath(run))}`: {meta.get('compiler', '?')}, "
               f"commit {meta.get('commit', '?')}, uncommitted files in src/ fuzz/: {meta.get('dirty', '?')}.")
 

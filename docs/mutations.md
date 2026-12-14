@@ -21,6 +21,11 @@ patch itself.
 | `putv-equal-wins` | Flag #3: a PUTV with the SAME version as the stored one also overwrites it (`<=` becomes `<`). |
 | `putv-unconditional` | Flag #3: PUTV ignores versions and always stores (the pre-fix behaviour, inside the state machine). |
 | `publish-no-readback` | Flag #3: `Publish` reports `kOk` as soon as the PUTV commits, without reading back. |
+| `log-replay-length-unchecked` | M6 Bug J: Raft log replay allocates a record's length before checking the file holds it. |
+| `sstable-empty-bloom-accepted` | M6 Bug K: an SSTable with an empty bloom section is accepted (`MightContain` divides by zero). |
+| `sstable-record-length-unchecked` | M6 Bug K: SSTable data records' lengths are not checked against the data section. |
+| `wal-torn-tail-not-cut` | M6 Bug L: WAL replay leaves a torn tail, so records appended after it are lost at the next restart. |
+| `timer-reset-on-success-only` | M1b: a follower resets its election timer only on a successful AppendEntries. |
 
 ## Findings
 

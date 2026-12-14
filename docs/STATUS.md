@@ -66,6 +66,11 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
    mutant ([chaos.md](chaos.md)).
 9. Everything was measured on one machine over loopback.
 10. No authentication, TLS or resource limits.
+11. SSTable records have no checksum: a flipped bit inside a key or value
+    that leaves the lengths valid is returned as data. A table whose footer,
+    index or bloom filter is malformed reads as empty (Phase 5 M6, Bug K);
+    the engine does not refuse to start, so its data is missing rather than
+    reported. [fuzzing.md](fuzzing.md).
 
 ## Baseline (Step 0)
 
@@ -103,6 +108,10 @@ The handoff notes were older than the repo. Where they disagree, the repo is wha
 | Stray committed scratch files (`demo2.map`, `test_sstable_scratch.sst`) | `demo2.map` is not tracked. Still tracked: `demo.map`, `test_sstable_scratch.sst`, `test_memtable_scratch.log`, `test_sstable_wal_scratch.log`. To remove in Step 2. |
 
 ## Other findings
+
+- Phase 5 (M6): the original `test_sstable` cases use `assert`, which the
+  `RelWithDebInfo` CI build compiles out (`NDEBUG`). New cases use an
+  always-on `REQUIRE`; the old ones are not converted yet ([fuzzing.md](fuzzing.md)).
 
 - `tools/flake_loop.sh` (records to `docs/phase3/flake-loop-log.md`) overlaps with the new `scripts/record_run.sh`. Its one recorded row (2026-10-20, `ea34619`, uncommitted tree, 20 / 20) predates the Bug D fix.
 - Several test binaries leave scratch state (`*.kv/`, `*.log`, `*.state`) in the directory they run in; a lot of it sits untracked at the repo root from earlier runs outside `build/`.

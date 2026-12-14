@@ -38,7 +38,11 @@ cmake --build "$build" -j"$(nproc)" --target $targets >"$runs/build.log" 2>&1 ||
     echo "secs=$secs"
     echo "compiler=$($cxx --version | head -1)"
     echo "commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    echo "dirty=$(git -C "$root" status --porcelain -- src fuzz | grep -c .)"
+    if git -C "$root" rev-parse HEAD >/dev/null 2>&1; then
+        echo "dirty=$(git -C "$root" status --porcelain -- src fuzz | grep -c .)"
+    else
+        echo "dirty=unknown"
+    fi
 } >"$runs/meta.txt"
 
 # The targets test what is in the files, not durability: skip the Raft
