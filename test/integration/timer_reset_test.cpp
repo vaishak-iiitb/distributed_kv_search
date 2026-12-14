@@ -20,7 +20,7 @@
 //      never learns it has to back up, so every heartbeat C receives fails
 //      its log check. This stands in for a backup that takes longer than an
 //      election timeout (a long log on a slow link).
-//   4. Watch for 2 s (10 or more election timeouts at 100-200 ms). Expect no
+//   4. Watch for 5 s (8 or more election timeouts at 300-600 ms). Expect no
 //      term change anywhere and the same leader throughout.
 //   5. Remove the filter. C catches up (backing up now works) and holds the
 //      data.
@@ -72,9 +72,14 @@ raft::RaftNodeConfig MakeConfig(raft::NodeId id) {
     cfg.state_path = PathFor(id, ".state");
     cfg.log_path = PathFor(id, ".log");
     cfg.kv_data_dir = PathFor(id, ".kv");
-    cfg.election_timeout_min = raft::Duration(100);
-    cfg.election_timeout_max = raft::Duration(200);
-    cfg.heartbeat_interval = raft::Duration(30);
+    // 300-600 ms, heartbeats every 50 ms. Was 100-200 / 30: a stall of about
+    // 100 ms (an F_FULLFSYNC on a busy macOS CI runner while C restarts)
+    // was enough for C to time out with heartbeats still arriving, and the
+    // test failed in 2 of 3 macOS CI runs (b23d1b1, 89ab5e5). The ratio is
+    // kept, and timer-reset-on-success-only (the M1b bug) is still killed.
+    cfg.election_timeout_min = raft::Duration(300);
+    cfg.election_timeout_max = raft::Duration(600);
+    cfg.heartbeat_interval = raft::Duration(50);
     cfg.election_timer_seed = 500 + id;
     return cfg;
 }
@@ -161,14 +166,14 @@ void test_lagging_follower_does_not_disrupt_leader() {
     CHECK(nodes[c]->Start());
 
     // Let C hear a few heartbeats, then take the baseline.
-    std::this_thread::sleep_for(150ms);
+    std::this_thread::sleep_for(400ms);
     const auto term_before = PersistedTerm(*leader);
     const auto c_term_before = PersistedTerm(c);
     CHECK(term_before.has_value());
 
-    // 4. 2 s = 10+ election timeouts.
+    // 4. 5 s = 8+ election timeouts.
     bool leader_kept = true;
-    const auto watch_end = std::chrono::steady_clock::now() + 2000ms;
+    const auto watch_end = std::chrono::steady_clock::now() + 5000ms;
     while (std::chrono::steady_clock::now() < watch_end) {
         if (nodes[*leader]->CurrentRole() != raft::Role::kLeader) leader_kept = false;
         std::this_thread::sleep_for(20ms);

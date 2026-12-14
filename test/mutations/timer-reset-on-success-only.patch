@@ -1,0 +1,13 @@
+diff --git a/src/raft/raft_node.cpp b/src/raft/raft_node.cpp
+index 3e42cfc..9b33456 100644
+--- a/src/raft/raft_node.cpp
++++ b/src/raft/raft_node.cpp
+@@ -135,7 +135,7 @@ void RaftNode::ResetElectionTimerIfWarranted(const Event& event, const HandleRes
+     // and depose a healthy leader (test/integration/timer_reset_test.cpp).
+     // A request from an older term does not count: its sender is not leader.
+     if (const auto* ae = std::get_if<Received<AppendEntriesRequest>>(&event)) {
+-        if (ae->message.term == node_.state().current_term &&
++        if (false && ae->message.term == node_.state().current_term &&
+             node_.state().role == Role::kFollower) {
+             election_timer_.reset(LocalNow());
+             return;
