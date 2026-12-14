@@ -339,6 +339,10 @@ add_dependencies(node_kill kv_metadata_server)
 
 # Step 9: closed-loop benchmark. Not in ctest; scripts/run_bench.sh runs the
 # matrix and docs/benchmarks.md is generated from its CSV.
+# Phase 5 (M5): restart cost and write latency, run by scripts/bench_restart.sh.
+add_executable(restart_bench bench/restart_bench.cpp)
+target_link_libraries(restart_bench PRIVATE raft)
+
 add_executable(kv_bench bench/benchmark_main.cpp)
 target_include_directories(kv_bench PRIVATE test/integration)
 target_link_libraries(kv_bench PRIVATE sharding raft storage)

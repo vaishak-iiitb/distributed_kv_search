@@ -26,3 +26,13 @@ verdict does and does not mean.
 | 2026-12-12 17:51 | 2d03112 | clean | node_kill | 4 | 120 | 43 | 17603 | 4 | linearizable | 0 |
 | 2026-12-12 17:53 | 2d03112 | clean | network_partition | 5 | 120 | 38 | 15593 | 0 | linearizable | 0 |
 | 2026-12-12 17:55 | 2d03112 | clean | node_kill | 5 | 120 | 40 | 19110 | 4 | linearizable | 0 |
+| 2026-12-14 06:49 | 5fda988 | clean | network_partition (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 15 installs) | 11 | 120 | 37 | 9020 | 0 | linearizable | 0 |
+| 2026-12-14 06:51 | 5fda988 | clean | node_kill (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 57 installs) | 11 | 120 | 39 | 12058 | 0 | linearizable | 0 |
+| 2026-12-14 06:53 | 5fda988 | uncommitted changes | network_partition (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 23 installs) | 12 | 120 | 40 | 9516 | 0 | linearizable | 0 |
+| 2026-12-14 06:55 | 5fda988 | uncommitted changes | node_kill (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 44 installs) | 12 | 120 | 37 | 10683 | 0 | linearizable | 0 |
+| 2026-12-14 06:57 | 5fda988 | uncommitted changes | network_partition (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 21 installs) | 13 | 120 | 41 | 9300 | 0 | linearizable | 0 |
+| 2026-12-14 06:59 | 5fda988 | uncommitted changes | node_kill (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 43 installs) | 13 | 120 | 35 | 10240 | 0 | linearizable | 0 |
+| 2026-12-14 07:01 | 5fda988 | uncommitted changes | network_partition (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 19 installs) | 14 | 120 | 41 | 10054 | 0 | linearizable | 0 |
+| 2026-12-14 07:03 | 5fda988 | uncommitted changes | node_kill (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 66 installs) | 14 | 120 | 41 | 13403 | 0 | linearizable | 0 |
+| 2026-12-14 07:05 | 5fda988 | uncommitted changes | network_partition (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 25 installs) | 15 | 120 | 40 | 9771 | 0 | linearizable | 0 |
+| 2026-12-14 07:08 | 5fda988 | uncommitted changes | node_kill (KV_SNAPSHOT_THRESHOLD=50 KV_SNAPSHOT_KEEP=20, 46 installs) | 15 | 120 | 40 | 11589 | 0 | linearizable | 0 |
