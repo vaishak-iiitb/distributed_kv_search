@@ -1,0 +1,5 @@
+# a map
+version 1
+vnodes 8
+# shard node raft client
+0 0 h:1 h:2

@@ -75,6 +75,7 @@ uint32_t Wal::Checksum(const std::string& key, const std::string& value,
 
 bool Wal::Append(const std::string& key, const std::string& value,
                   OpType op_type) {
+  if (cut_failed_) return false;  // see Replay (Bug L)
   // Always append at the end, even though the stream is also open for
   // reading (Replay seeks independently).
   file_.clear();
@@ -114,15 +115,25 @@ bool Wal::Append(const std::string& key, const std::string& value,
 
 size_t Wal::Replay(const std::function<void(const WalRecord&)>& callback) {
   file_.clear();
+  file_.seekg(0, std::ios::end);
+  const long long file_size = static_cast<long long>(file_.tellg());
   file_.seekg(0, std::ios::beg);
+  if (file_size < 0) return 0;
 
   size_t count = 0;
+  long long valid = 0;  // bytes up to the end of the last good record
   while (true) {
     uint32_t stored_checksum = 0, key_len = 0, val_len = 0;
 
     if (!ReadRaw(file_, &stored_checksum)) break;  // clean EOF or short read
     if (!ReadRaw(file_, &key_len)) break;
     if (!ReadRaw(file_, &val_len)) break;
+
+    // Phase 5 (M6, found by fuzz_wal_recover): a torn or corrupt header's
+    // lengths are garbage. Check them against the bytes left in the file
+    // before allocating (key + value + the op byte).
+    const long long at = static_cast<long long>(file_.tellg());
+    if (at < 0 || static_cast<long long>(key_len) + val_len + 1 > file_size - at) break;
 
     std::string key(key_len, '\0');
     if (key_len > 0) {
@@ -149,8 +160,31 @@ size_t Wal::Replay(const std::function<void(const WalRecord&)>& callback) {
 
     callback(WalRecord{key, value, op_type});
     count++;
+    valid = static_cast<long long>(file_.tellg());
   }
 
+  // Bug L (Phase 5, M6, found by fuzz_wal_recover). The engine keeps
+  // appending to the WAL it recovered from. Records appended after a torn
+  // tail sit behind bytes that Replay stops at, so the next recovery never
+  // reached them: writes acknowledged after a crash were lost at the next
+  // restart (with WalSync::kEveryWrite, the standalone server's only copy).
+  // Cut the tail before anything is appended, as the Raft log does (Bug I).
+  if (file_size > valid) {
+    file_.close();
+    bool ok = ::truncate(path_.c_str(), static_cast<off_t>(valid)) == 0;
+    if (ok && sync_ == WalSync::kEveryWrite) ok = filesync::SyncFd(sync_fd_);
+    file_.open(path_, std::ios::in | std::ios::out | std::ios::binary | std::ios::app);
+    if (!ok || !file_.is_open()) {
+      // Appending now would put records where no recovery reads them.
+      cut_failed_ = true;
+      std::fprintf(stderr, "wal %s: could not cut a torn tail; refusing appends\n",
+                   path_.c_str());
+    } else {
+      std::fprintf(stderr, "wal %s: cut a torn tail of %lld byte(s) after replay\n",
+                   path_.c_str(), file_size - valid);
+    }
+  }
+  file_.clear();
   return count;
 }
 

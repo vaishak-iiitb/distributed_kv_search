@@ -99,3 +99,25 @@ jobs:
       - name: ctest
         working-directory: build
         run: ctest --output-on-failure --timeout 600
+
+  # Phase 5 (M6): 60 s of libFuzzer per target (docs/fuzzing.md). The
+  # committed corpus also runs in every other job, as ctest *_corpus tests.
+  fuzz-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fuzz each target for 60 s
+        env:
+          CXX: clang++
+          FUZZ_WORK: ${{ runner.temp }}/fuzz
+        run: scripts/fuzz_run.sh 60 "$(nproc)"
+      - name: Results
+        if: always()
+        run: python3 scripts/fuzz_table.py fuzz/runs/*
+      - name: Keep crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/

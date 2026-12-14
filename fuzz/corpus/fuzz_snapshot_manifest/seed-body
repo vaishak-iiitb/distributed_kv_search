@@ -1,0 +1,9 @@
+KVSNAP 1
+last_included_index 10000
+last_included_term 3
+dedup 2
+1 5
+42 9
+files 2
+sst_1.sst 4096
+sst_2.sst 100

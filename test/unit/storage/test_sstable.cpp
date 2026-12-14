@@ -1,5 +1,10 @@
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -104,6 +109,89 @@ int main() {
            v == "dark red");
     assert(sst.Get("date", &v) == SSTableGetResult::kFound && v == "brown");
     assert(sst.Get("never_written", &v) == SSTableGetResult::kNotPresent);
+  }
+
+  // --- Phase 5 (M6), Bug K: a malformed file reads as an empty table
+  //     (ok() false), never as garbage, a huge allocation or a crash.
+  //     REQUIRE, not assert: RelWithDebInfo builds define NDEBUG. ---
+  {
+#define REQUIRE(cond)                                                     \
+    do {                                                                  \
+      if (!(cond)) {                                                      \
+        std::fprintf(stderr, "%s:%d: REQUIRE failed: %s\n", __FILE__,     \
+                     __LINE__, #cond);                                    \
+        std::abort();                                                     \
+      }                                                                   \
+    } while (0)
+    std::vector<MemtableEntry> entries;
+    for (int i = 0; i < 40; ++i) {
+      entries.push_back({"k" + std::to_string(100 + i), "v" + std::to_string(i), OpType::kPut});
+    }
+    REQUIRE(SSTable::WriteFromEntries(kSSTablePath, entries));
+    std::string good;
+    {
+      std::ifstream in(kSSTablePath, std::ios::binary);
+      good.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    auto write = [](const std::string& bytes) {
+      std::ofstream out(kSSTablePath, std::ios::binary | std::ios::trunc);
+      out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    std::string v;
+    {
+      SSTable sst(kSSTablePath);
+      REQUIRE(sst.ok());
+      REQUIRE(sst.AllEntries().size() == entries.size());
+      REQUIRE(sst.Get("k120", &v) == SSTableGetResult::kFound && v == "v20");
+    }
+    // Missing file, too short, cut anywhere, bad magic.
+    std::remove(kSSTablePath);
+    REQUIRE(!SSTable(kSSTablePath).ok());
+    write("short");
+    REQUIRE(!SSTable(kSSTablePath).ok());
+    for (std::size_t cut = 1; cut < good.size(); cut += 7) {
+      write(good.substr(0, good.size() - cut));
+      SSTable sst(kSSTablePath);
+      REQUIRE(!sst.ok());
+      REQUIRE(sst.Get("k120", &v) == SSTableGetResult::kNotPresent);
+      REQUIRE(sst.AllEntries().empty());
+    }
+    std::string bad = good;
+    bad[bad.size() - 1] ^= 0x01;  // magic
+    write(bad);
+    REQUIRE(!SSTable(kSSTablePath).ok());
+    // A zero-length bloom filter (MightContain used to divide by zero):
+    // footer is index_offset u64, bloom_offset u64, magic u32.
+    {
+      uint64_t bloom_offset = 0;
+      std::memcpy(&bloom_offset, good.data() + good.size() - 12, 8);
+      std::string no_bloom = good.substr(0, bloom_offset);
+      const uint64_t bits = 0;
+      const int32_t hashes = 7;
+      const uint32_t len = 0;
+      no_bloom.append(reinterpret_cast<const char*>(&bits), 8);
+      no_bloom.append(reinterpret_cast<const char*>(&hashes), 4);
+      no_bloom.append(reinterpret_cast<const char*>(&len), 4);
+      no_bloom.append(good.substr(good.size() - 20));
+      write(no_bloom);
+      SSTable sst(kSSTablePath);
+      REQUIRE(!sst.ok());
+      REQUIRE(sst.Get("k120", &v) == SSTableGetResult::kNotPresent);
+    }
+    // A record whose value length runs past the data section: the scan
+    // stops there instead of allocating it.
+    {
+      std::string long_value = good;
+      const uint32_t huge = 0x7fffffff;
+      std::memcpy(&long_value[4], &huge, 4);  // first record's val_len
+      write(long_value);
+      SSTable sst(kSSTablePath);
+      REQUIRE(sst.ok());  // footer, index and bloom are intact
+      REQUIRE(sst.AllEntries().empty());
+      REQUIRE(sst.Get("k100", &v) == SSTableGetResult::kNotPresent);
+    }
+#undef REQUIRE
+    std::remove(kSSTablePath);
   }
 
   std::cout << "All SSTable tests passed.\n";

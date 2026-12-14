@@ -44,7 +44,9 @@ class Wal {
   // Replays every valid record from the start of the file, in order,
   // invoking `callback` for each. Stops at the first corrupt or
   // incomplete record (crash-mid-write case) without erroring out —
-  // that's expected recovery behavior, not a failure.
+  // that's expected recovery behavior, not a failure. Then cuts the file
+  // back to the end of the last valid record, so that records appended
+  // afterwards follow it and are replayed next time (Bug L, Phase 5 M6).
   // Returns the number of valid records replayed.
   size_t Replay(const std::function<void(const WalRecord&)>& callback);
 
@@ -60,4 +62,5 @@ class Wal {
   std::fstream file_;
   WalSync sync_ = WalSync::kNone;
   int sync_fd_ = -1;  // kEveryWrite: a read-only fd on the same file, for fsync
+  bool cut_failed_ = false;  // Replay could not cut a torn tail (Bug L)
 };

@@ -1,4 +1,5 @@
 #include "raft/client_server.h"
+#include "raft/client_line.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -237,114 +238,84 @@ std::string ClientServer::RejectIfNotOwned(const std::string& key) {
 }
 
 std::string ClientServer::HandleLine(const std::string& line) {
-    std::istringstream iss(line);
-    std::string verb;
-    iss >> verb;
+    const ClientRequest req = ParseClientLine(line);
     NodeCounters::Add(node_->Counters().client_requests);
-    // Phase 5 (M3a): counters for measurement, any node, any role.
-    // Reply: "STATS role=<Leader|Follower|Candidate> fsyncs=... ..." (one line).
-    if (verb == "STATS") {
-        return std::string("STATS role=") + to_string(node_->CurrentRole()) + " " +
-               node_->Counters().Format() + "\n";
+    using Verb = ClientRequest::Verb;
+    switch (req.verb) {
+        case Verb::kInvalid:
+            return req.error;
+
+        // Phase 5 (M3a): counters for measurement, any node, any role.
+        // Reply: "STATS role=<Leader|Follower|Candidate> fsyncs=... ..." (one line).
+        case Verb::kStats:
+            return std::string("STATS role=") + to_string(node_->CurrentRole()) + " " +
+                   node_->Counters().Format() + "\n";
+
+        // Leadership probe for clients that need to read from the leader
+        // (RaftGroupClient::Get). Same redirect answer as a rejected write.
+        case Verb::kLeader:
+            if (node_->CurrentRole() == Role::kLeader) return "LEADER\n";
+            return NotLeaderResponse();
+
+        case Verb::kGet: {
+            if (const std::string rejection = RejectIfNotOwned(req.key); !rejection.empty()) {
+                return rejection;
+            }
+            // Flag #2 fix: the leader serves reads only after its election no-op
+            // has committed and applied (so a new leader cannot answer from state
+            // that is behind entries it already acknowledged).
+            //
+            // Bug E fix: a node that is not the leader REDIRECTS; it never
+            // answers from its own state machine. Before, it fell through to a
+            // local read, which is stale whenever the node is behind. That
+            // happened even to a client that had just seen this node answer
+            // LEADER, if the node stepped down in between, or while the read was
+            // waiting for the barrier (reproduced by read_barrier_test).
+            const RaftNode::ReadResult read = node_->GetFromLeader(req.key, propose_timeout_);
+            switch (read.status) {
+                case RaftNode::ReadStatus::kFound:
+                    return "VALUE " + read.value + "\n";
+                case RaftNode::ReadStatus::kNotFound:
+                    return "NOT_FOUND\n";
+                case RaftNode::ReadStatus::kNotReady:
+                    return "TIMEOUT\n";  // leader, but the read could not be made safe in time
+                case RaftNode::ReadStatus::kNotLeader:
+                    break;
+            }
+            return NotLeaderResponse();
+        }
+
+        // Flag #3: PUTV <client_id> <seq> <key> <version> <value>. A conditional
+        // put that takes effect only if <version> is greater than the version
+        // stored with the key. OK means the entry committed, not that it won;
+        // the client reads the key back.
+        case Verb::kPutV: {
+            if (const std::string rejection = RejectIfNotOwned(req.key); !rejection.empty()) {
+                return rejection;
+            }
+            const auto result = node_->ProposePutIfNewerAndWait(
+                req.client_id, req.sequence_num, req.key, req.version, req.value, propose_timeout_);
+            return FormatProposeOutcome(result);
+        }
+
+        case Verb::kPut: {
+            if (const std::string rejection = RejectIfNotOwned(req.key); !rejection.empty()) {
+                return rejection;
+            }
+            const auto result = node_->ProposePutAndWait(req.client_id, req.sequence_num, req.key,
+                                                         req.value, propose_timeout_);
+            return FormatProposeOutcome(result);
+        }
+
+        case Verb::kDelete: {
+            if (const std::string rejection = RejectIfNotOwned(req.key); !rejection.empty()) {
+                return rejection;
+            }
+            const auto result = node_->ProposeDeleteAndWait(req.client_id, req.sequence_num,
+                                                            req.key, propose_timeout_);
+            return FormatProposeOutcome(result);
+        }
     }
-    // Leadership probe for clients that need to read from the leader
-    // (RaftGroupClient::Get). Same redirect answer as a rejected write.
-    if (verb == "LEADER") {
-        if (node_->CurrentRole() == Role::kLeader) return "LEADER\n";
-        return NotLeaderResponse();
-    }
-    
-    if (verb == "GET") {
-        std::string key;
-        iss >> key;
-        if (key.empty()) return "ERROR missing key\n";
-        if (const std::string rejection = RejectIfNotOwned(key); !rejection.empty()) {
-            return rejection;
-        }
-
-        // Flag #2 fix: the leader serves reads only after its election no-op
-        // has committed and applied (so a new leader cannot answer from state
-        // that is behind entries it already acknowledged).
-        //
-        // Bug E fix: a node that is not the leader REDIRECTS; it never
-        // answers from its own state machine. Before, it fell through to a
-        // local read, which is stale whenever the node is behind. That
-        // happened even to a client that had just seen this node answer
-        // LEADER, if the node stepped down in between, or while the read was
-        // waiting for the barrier (reproduced by read_barrier_test).
-        const RaftNode::ReadResult read = node_->GetFromLeader(key, propose_timeout_);
-        switch (read.status) {
-            case RaftNode::ReadStatus::kFound:
-                return "VALUE " + read.value + "\n";
-            case RaftNode::ReadStatus::kNotFound:
-                return "NOT_FOUND\n";
-            case RaftNode::ReadStatus::kNotReady:
-                return "TIMEOUT\n";  // leader, but the read could not be made safe in time
-            case RaftNode::ReadStatus::kNotLeader:
-                break;
-        }
-        return NotLeaderResponse();
-    }
-
-    // Flag #3: PUTV <client_id> <seq> <key> <version> <value>. A conditional
-    // put that takes effect only if <version> is greater than the version
-    // stored with the key. OK means the entry committed, not that it won;
-    // the client reads the key back.
-    if (verb == "PUTV") {
-        ClientId client_id = 0;
-        SequenceNum sequence_num = 0;
-        std::string key;
-        std::uint64_t version = 0;
-        if (!(iss >> client_id >> sequence_num >> key >> version)) {
-            return "ERROR malformed PUTV\n";
-        }
-        if (const std::string rejection = RejectIfNotOwned(key); !rejection.empty()) {
-            return rejection;
-        }
-        std::string value;
-        std::getline(iss, value);
-        if (!value.empty() && value.front() == ' ') value.erase(0, 1);
-
-        const auto result = node_->ProposePutIfNewerAndWait(client_id, sequence_num, key, version,
-                                                            value, propose_timeout_);
-        return FormatProposeOutcome(result);
-    }
-
-    if (verb == "PUT") {
-        ClientId client_id = 0;
-        SequenceNum sequence_num = 0;
-        std::string key;
-        if (!(iss >> client_id >> sequence_num >> key)) {
-            return "ERROR malformed PUT\n";
-        }
-        if (const std::string rejection = RejectIfNotOwned(key); !rejection.empty()) {
-            return rejection;
-        }
-        std::string value;
-        std::getline(iss, value);
-        if (!value.empty() && value.front() == ' ') value.erase(0, 1);
-
-        const auto result =
-            node_->ProposePutAndWait(client_id, sequence_num, key, value, propose_timeout_);
-        return FormatProposeOutcome(result);
-    }
-
-    if (verb == "DELETE") {
-        ClientId client_id = 0;
-        SequenceNum sequence_num = 0;
-        std::string key;
-        if (!(iss >> client_id >> sequence_num >> key)) {
-            return "ERROR malformed DELETE\n";
-        }
-        if (const std::string rejection = RejectIfNotOwned(key); !rejection.empty()) {
-            return rejection;
-        }
-
-        const auto result =
-            node_->ProposeDeleteAndWait(client_id, sequence_num, key, propose_timeout_);
-        return FormatProposeOutcome(result);
-    }
-
     return "ERROR unknown command\n";
 }
 

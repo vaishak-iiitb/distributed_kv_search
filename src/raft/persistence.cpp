@@ -356,6 +356,13 @@ std::size_t PersistedLogStore::Replay(
     base_term_ = 0;
     std::ifstream in(path_, std::ios::binary);
     if (!in) return 0;
+    // Bug J (Phase 5, M6, found by fuzz_log_replay): a torn or corrupt
+    // record's length field is garbage. Check it against the bytes left in
+    // the file BEFORE allocating, or a node asks for up to 4 GiB at restart.
+    in.seekg(0, std::ios::end);
+    const long long file_size = static_cast<long long>(in.tellg());
+    in.seekg(0, std::ios::beg);
+    if (file_size < 0) return 0;
 
     std::size_t count = 0;
     long long valid = 0;  // bytes up to the end of the last good record
@@ -369,6 +376,8 @@ std::size_t PersistedLogStore::Replay(
         std::uint32_t command_len = 0;
         if (!ReadU32LE(in, command_len)) break;
 
+        const long long at = static_cast<long long>(in.tellg());
+        if (at < 0 || static_cast<long long>(command_len) > file_size - at) break;
         std::string command(command_len, '\0');
         if (command_len > 0) {
             in.read(command.data(), static_cast<std::streamsize>(command_len));

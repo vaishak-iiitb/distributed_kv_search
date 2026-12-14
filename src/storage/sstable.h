@@ -33,6 +33,10 @@ class SSTable {
 
   const std::string& Path() const { return path_; }
 
+  // False if the file is missing or its footer, index or bloom filter is
+  // malformed (Phase 5, M6). Such a table reads as empty.
+  bool ok() const { return ok_; }
+
  private:
   struct IndexEntry {
     std::string key;
@@ -46,4 +50,5 @@ class SSTable {
   std::vector<IndexEntry> sparse_index_;
   BloomFilter bloom_filter_;
   uint64_t data_section_end_;
+  bool ok_ = false;
 };

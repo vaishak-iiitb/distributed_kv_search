@@ -24,15 +24,14 @@ void WriteLengthPrefixedString(std::ofstream& out, const std::string& s) {
   out.write(s.data(), static_cast<std::streamsize>(s.size()));
 }
 
-bool ReadLengthPrefixedString(std::ifstream& in, std::string* s) {
-  uint32_t len = 0;
-  if (!ReadRaw(in, &len)) return false;
-  s->assign(len, '\0');
-  if (len > 0) {
-    in.read(&(*s)[0], len);
-    if (!in) return false;
-  }
-  return true;
+// A data record's key and value must end inside the data section, and its
+// op byte must be a known OpType (checked before allocating; Bug K).
+bool RecordFits(std::ifstream& in, uint32_t key_len, uint32_t val_len, uint8_t op_byte,
+                uint64_t data_end) {
+  if (op_byte > static_cast<uint8_t>(OpType::kDelete)) return false;
+  const long long at = static_cast<long long>(in.tellg());
+  if (at < 0 || static_cast<uint64_t>(at) > data_end) return false;
+  return static_cast<uint64_t>(key_len) + val_len <= data_end - static_cast<uint64_t>(at);
 }
 
 }  // namespace
@@ -106,42 +105,73 @@ bool SSTable::WriteFromEntries(const std::string& path,
   return true;
 }
 
+// Bug K (Phase 5, M6, found by fuzz_sstable_read). The reader trusted every
+// offset and length in the file: a corrupt table made it allocate whatever
+// a length field said (hundreds of MiB to GiB), and an empty bloom section
+// made MightContain divide by zero. Now the footer, index and bloom filter
+// are checked against the file size before use; a table that fails is
+// marked !ok() and reads as empty. (Records carry no checksum, so a flipped
+// bit inside a key or value is still not detected; see docs/fuzzing.md.)
 SSTable::SSTable(const std::string& path)
-    : path_(path), bloom_filter_(std::vector<uint8_t>{1}, 1) {
+    : path_(path), bloom_filter_(std::vector<uint8_t>{1}, 1), data_section_end_(0) {
   std::ifstream in(path_, std::ios::binary);
+  if (!in) return;
+  in.seekg(0, std::ios::end);
+  const long long size_signed = static_cast<long long>(in.tellg());
+  constexpr uint64_t kFooterBytes = 8 + 8 + 4;
+  if (size_signed < static_cast<long long>(kFooterBytes)) return;
+  const uint64_t size = static_cast<uint64_t>(size_signed);
+  const uint64_t footer_at = size - kFooterBytes;
 
-  in.seekg(-20, std::ios::end);
+  in.seekg(static_cast<std::streamoff>(footer_at), std::ios::beg);
   uint64_t index_offset = 0, bloom_offset = 0;
   uint32_t magic = 0;
-  ReadRaw(in, &index_offset);
-  ReadRaw(in, &bloom_offset);
-  ReadRaw(in, &magic);
+  if (!ReadRaw(in, &index_offset) || !ReadRaw(in, &bloom_offset) || !ReadRaw(in, &magic)) return;
+  if (magic != kMagicNumber || index_offset > bloom_offset || bloom_offset > footer_at) return;
 
-  data_section_end_ = index_offset;
-
+  // Index: count, then (u32 length, key, u64 offset) per entry, all before
+  // the bloom section; offsets inside the data section, keys ascending.
   in.seekg(static_cast<std::streamoff>(index_offset), std::ios::beg);
   uint32_t index_count = 0;
-  ReadRaw(in, &index_count);
-  sparse_index_.reserve(index_count);
+  if (bloom_offset - index_offset < 4 || !ReadRaw(in, &index_count)) return;
+  uint64_t pos = index_offset + 4;
+  constexpr uint64_t kMinIndexEntry = 4 + 8;
+  if (index_count > (bloom_offset - pos) / kMinIndexEntry) return;
+  std::vector<IndexEntry> index;
+  index.reserve(index_count);
   for (uint32_t i = 0; i < index_count; i++) {
+    uint32_t len = 0;
+    if (bloom_offset - pos < 4 || !ReadRaw(in, &len)) return;
+    pos += 4;
+    if (len > bloom_offset - pos || bloom_offset - pos - len < 8) return;
     IndexEntry entry;
-    ReadLengthPrefixedString(in, &entry.key);
-    ReadRaw(in, &entry.offset);
-    sparse_index_.push_back(std::move(entry));
+    entry.key.assign(len, '\0');
+    if (len > 0 && !in.read(&entry.key[0], len)) return;
+    if (!ReadRaw(in, &entry.offset)) return;
+    pos += len + 8;
+    if (entry.offset >= index_offset) return;
+    if (!index.empty() && !(index.back().key < entry.key)) return;
+    index.push_back(std::move(entry));
   }
+  if (pos != bloom_offset) return;
 
+  // Bloom filter: u64 bits, i32 hashes, u32 byte length, bytes; it ends at
+  // the footer. A filter built by BloomFilter has at least 64 bits.
   in.seekg(static_cast<std::streamoff>(bloom_offset), std::ios::beg);
   uint64_t num_bits = 0;
   int32_t num_hashes = 0;
   uint32_t byte_len = 0;
-  ReadRaw(in, &num_bits);
-  ReadRaw(in, &num_hashes);
-  ReadRaw(in, &byte_len);
+  if (!ReadRaw(in, &num_bits) || !ReadRaw(in, &num_hashes) || !ReadRaw(in, &byte_len)) return;
+  if (bloom_offset + 16 + static_cast<uint64_t>(byte_len) != footer_at) return;
+  if (byte_len == 0 || num_bits != static_cast<uint64_t>(byte_len) * 8) return;
+  if (num_hashes < 1 || num_hashes > 64) return;
   std::vector<uint8_t> bits(byte_len);
-  if (byte_len > 0) {
-    in.read(reinterpret_cast<char*>(bits.data()), byte_len);
-  }
+  if (!in.read(reinterpret_cast<char*>(bits.data()), byte_len)) return;
+
+  sparse_index_ = std::move(index);
   bloom_filter_ = BloomFilter(std::move(bits), num_hashes);
+  data_section_end_ = index_offset;
+  ok_ = true;
 }
 
 SSTableGetResult SSTable::Get(const std::string& key,
@@ -172,6 +202,7 @@ SSTableGetResult SSTable::Get(const std::string& key,
     if (!ReadRaw(in, &key_len)) break;
     if (!ReadRaw(in, &val_len)) break;
     if (!ReadRaw(in, &op_byte)) break;
+    if (!RecordFits(in, key_len, val_len, op_byte, data_section_end_)) break;
 
     std::string record_key(key_len, '\0');
     if (key_len > 0) in.read(&record_key[0], key_len);
@@ -208,6 +239,7 @@ std::vector<MemtableEntry> SSTable::AllEntries() const {
     if (!ReadRaw(in, &key_len)) break;
     if (!ReadRaw(in, &val_len)) break;
     if (!ReadRaw(in, &op_byte)) break;
+    if (!RecordFits(in, key_len, val_len, op_byte, data_section_end_)) break;
 
     std::string key(key_len, '\0');
     if (key_len > 0) in.read(&key[0], key_len);

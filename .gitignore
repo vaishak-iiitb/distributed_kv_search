@@ -27,3 +27,8 @@ persistence_test_*.bin.tmp
 # Shard maps written by hand during manual runs. The tracked example lives
 # in examples/.
 /*.map
+
+# Fuzzing (M6): crash artifacts and run logs; reproducers that matter are
+# copied into test/unit/fuzz_regressions/.
+fuzz/artifacts/
+fuzz/runs/

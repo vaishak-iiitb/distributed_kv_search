@@ -151,6 +151,45 @@ void test_engine_flush_syncs_sstable_before_removing_wal() {
     fs::remove_all(dir);
 }
 
+// Bug L (Phase 5, M6; first shown by fuzz_wal_recover). A crash leaves a
+// torn record at the end of the WAL. The engine recovers, keeps appending
+// to the same WAL, and acknowledges new writes; those writes must survive
+// the NEXT restart. Before the fix they followed the torn bytes, where
+// replay stops, and were lost.
+void test_engine_write_after_torn_wal_tail_survives_restart() {
+    const std::string dir = "durability_test_scratch_torn_wal";
+    fs::remove_all(dir);
+    {
+        KVEngine engine(dir, 1 << 20, 100, WalSync::kEveryWrite);
+        CHECK(engine.Put("before", "1"));
+    }
+    std::string wal_path;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().extension() == ".log") wal_path = e.path().string();
+    }
+    CHECK(!wal_path.empty());
+    {
+        // A record header whose write was cut short: checksum and lengths,
+        // part of the key, nothing else.
+        std::ofstream torn(wal_path, std::ios::binary | std::ios::app);
+        const char header[] = "\x11\x22\x33\x44\x05\x00\x00\x00\x01\x00\x00\x00ab";
+        torn.write(header, sizeof(header) - 1);
+    }
+    {
+        KVEngine engine(dir, 1 << 20, 100, WalSync::kEveryWrite);
+        std::string v;
+        CHECK(engine.Get("before", &v) && v == "1");
+        CHECK(engine.Put("after", "2"));  // acknowledged
+    }
+    {
+        KVEngine engine(dir, 1 << 20, 100, WalSync::kEveryWrite);
+        std::string v;
+        CHECK(engine.Get("before", &v) && v == "1");
+        CHECK(engine.Get("after", &v) && v == "2");
+    }
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -158,6 +197,7 @@ int main() {
     test_sync_file_and_dir();
     test_wal_every_write_syncs_each_append();
     test_engine_flush_syncs_sstable_before_removing_wal();
+    test_engine_write_after_torn_wal_tail_survives_restart();
     if (g_failures == 0) {
         std::printf("test_durability: all checks passed\n");
         return 0;

@@ -5,6 +5,16 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -g")
 
+# Phase 5 (M6). -DKV_FUZZ=ON (clang with libFuzzer, e.g. fuzz/Dockerfile):
+# everything is built with coverage + ASan/UBSan and the fuzz/* targets
+# link libFuzzer's main. Without it the same targets link
+# fuzz/replay_main.cpp and ctest runs the committed corpus through them.
+option(KV_FUZZ "Build the fuzz/ targets with libFuzzer" OFF)
+if(KV_FUZZ)
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O1 -fno-omit-frame-pointer -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all")
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address,undefined")
+endif()
+
 find_package(Threads REQUIRED)
 enable_testing()
 
@@ -43,6 +53,7 @@ src/raft/command.cpp
 src/raft/raft_transport.cpp
 src/raft/raft_node.cpp
 src/raft/client_server.cpp
+src/raft/client_line.cpp
 src/raft/read_index.cpp
 src/raft/snapshot.cpp
 )
@@ -347,3 +358,25 @@ add_executable(kv_bench bench/benchmark_main.cpp)
 target_include_directories(kv_bench PRIVATE test/integration)
 target_link_libraries(kv_bench PRIVATE sharding raft storage)
 add_dependencies(kv_bench kv_metadata_server kv_shard_server)
+
+add_executable(client_line_test test/unit/raft/client_line_test.cpp)
+target_link_libraries(client_line_test PRIVATE raft)
+add_test(NAME client_line_test COMMAND client_line_test)
+
+# --- Phase 5 (M6): fuzz targets (see docs/fuzzing.md) ---
+set(KV_FUZZ_TARGETS fuzz_rpc_frame fuzz_command fuzz_shard_map fuzz_client_line
+    fuzz_snapshot_manifest fuzz_log_replay fuzz_wal_recover fuzz_sstable_read)
+add_executable(gen_seeds fuzz/gen_seeds.cpp)
+target_link_libraries(gen_seeds PRIVATE raft sharding)
+foreach(t ${KV_FUZZ_TARGETS})
+  if(KV_FUZZ)
+    add_executable(${t} fuzz/${t}.cpp)
+    target_link_options(${t} PRIVATE -fsanitize=fuzzer)
+  else()
+    add_executable(${t} fuzz/${t}.cpp fuzz/replay_main.cpp)
+    # The committed corpus and every crash reproducer, as a regression test.
+    add_test(NAME ${t}_corpus COMMAND ${t} ${CMAKE_SOURCE_DIR}/fuzz/corpus/${t}
+             ${CMAKE_SOURCE_DIR}/test/unit/fuzz_regressions/${t})
+  endif()
+  target_link_libraries(${t} PRIVATE raft sharding)
+endforeach()
