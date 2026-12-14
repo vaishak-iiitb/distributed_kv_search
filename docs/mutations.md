@@ -115,3 +115,5 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-14 06:32 | e7be6ed | uncommitted changes | `env MUTATION=restore-keeps-short-log ./log_growth_test` | 3 | 3 | 0 | 0x3 | 22 | Darwin arm64 |
 | 2026-12-14 06:32 | e7be6ed | uncommitted changes | `env MUTATION=rewrite-no-dir-sync ./persistence_test` | 3 | 0 | 3 | 1x3 | 1 | Darwin arm64 |
 | 2026-12-14 06:33 | e7be6ed | uncommitted changes | `env MUTATION=torn-tail-not-cut ./persistence_test` | 3 | 0 | 3 | 1x3 | 2 | Darwin arm64 |
+| 2026-12-14 06:46 | ff2266f | uncommitted changes | `env MUTATION=heartbeat-starts-no-transfer ./snapshot_install_test` | 3 | 0 | 3 | 1x3 | 62 | Darwin arm64 |
+| 2026-12-14 06:46 | ff2266f | uncommitted changes | `env MUTATION=restore-keeps-short-log ./log_growth_test` | 3 | 0 | 3 | 1x3 | 22 | Darwin arm64 |

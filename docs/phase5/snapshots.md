@@ -256,6 +256,9 @@ wrong index.
      converges.
   3. The leader stops 3 chunks into a transfer. The new leader sends its
      own snapshot and C converges.
+  4. C drops every AppendEntries that carries entries, so no rejection
+     reaches the leader. C still gets a snapshot. Without the leader's
+     per-round check it got none (0 installs in 3 of 3 runs).
 
   The first version of this test failed 2 of 20 runs. When C was elected
   first, the test restarted it and assumed another node would win, and C
@@ -270,9 +273,19 @@ Mutations (`test/mutations/`, results in `docs/mutations.md`):
 | `snapshot-off-by-one` | the snapshot claims `last_applied + 1` | `log_growth_test` |
 | `compact-before-manifest-durable` | the log is compacted before the snapshot exists | `log_growth_test` case 6 |
 | `install-keeps-conflicting-suffix` | an install keeps the log after the snapshot without checking the term there | `snapshot_test` (`install_snapshot` unit case; the 300 random runs do not catch it) |
-| `heartbeat-starts-no-transfer` | only a rejection starts a transfer | `snapshot_install_test` case 1 |
+| `heartbeat-starts-no-transfer` | only a rejection starts a transfer | `snapshot_install_test` case 4 |
 
-Each was killed in 3 of 3 runs. Five older patches stopped applying once
+Each was killed in 3 of 3 runs, but two only on the second try:
+
+- `heartbeat-starts-no-transfer` first survived 3 of 3. Once the test
+  stopped C before waiting for a leader, a rejection always reached the
+  leader, and case 1 no longer needed the per-round check. Case 4 was added
+  for it: C drops every request that carries entries, so no rejection
+  arrives.
+- `restore-keeps-short-log` survived 3 of 3 at e7be6ed. Part 2's new
+  restore check (the log disagrees with the snapshot at its last index)
+  also resets a log that ends before the snapshot, so the original
+  one-line mutant changed nothing. The patch now disables both resets. Five older patches stopped applying once
 this milestone's changes moved code around (`partial-ack-resends`,
 `propose-ignores-in-flight`, `restore-keeps-short-log`,
 `rewrite-no-dir-sync`, `torn-tail-not-cut`). They were regenerated with the
