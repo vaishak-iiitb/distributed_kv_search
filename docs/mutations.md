@@ -121,3 +121,4 @@ Rows below are appended by scripts/record_run.sh from real exit codes.
 | 2026-12-14 07:50 | 26b02c4 | uncommitted changes | `env MUTATION=sstable-empty-bloom-accepted ./test_sstable` | 3 | 0 | 3 | 134x3 | 1 | Darwin arm64 |
 | 2026-12-14 07:50 | 26b02c4 | uncommitted changes | `env MUTATION=sstable-record-length-unchecked ./test_sstable` | 3 | 3 | 0 | 0x3 | 4 | Darwin arm64 |
 | 2026-12-14 07:51 | 26b02c4 | uncommitted changes | `env MUTATION=log-replay-length-unchecked ./fuzz_log_replay ../test/unit/fuzz_regressions/fuzz_log_replay` | 3 | 0 | 3 | 134x3 | 1 | Darwin arm64 |
+| 2026-12-14 07:51 | 11d6dbe | uncommitted changes | `env MUTATION=sstable-record-length-unchecked ./test_sstable` | 3 | 0 | 3 | 134x3 | 6 | Darwin arm64 |

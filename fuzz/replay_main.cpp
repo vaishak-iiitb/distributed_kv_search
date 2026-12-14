@@ -18,10 +18,27 @@
 // libFuzzer reports a single huge allocation as a crash (-malloc_limit_mb);
 // so does this driver, so that the reproducers of such bugs fail in plain
 // builds too, where a 4 GiB allocation might otherwise just succeed.
-static constexpr std::size_t kAllocLimit = 256u << 20;
+// Sanitizer runtimes define operator new themselves (a second definition
+// does not link), so under a sanitizer its own max_allocation_size_mb does
+// the same job.
+static constexpr std::size_t kAllocLimitMb = 256;
 
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define KV_REPLAY_SANITIZER 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define KV_REPLAY_SANITIZER 1
+#endif
+
+#ifdef KV_REPLAY_SANITIZER
+#define KV_ALLOC_OPTIONS "max_allocation_size_mb=256:allocator_may_return_null=0"
+extern "C" const char* __asan_default_options() { return KV_ALLOC_OPTIONS; }
+extern "C" const char* __tsan_default_options() { return KV_ALLOC_OPTIONS; }
+#else
 void* operator new(std::size_t n) {
-    if (n > kAllocLimit) {
+    if (n > (kAllocLimitMb << 20)) {
         std::fprintf(stderr, "replay_main: allocation of %zu bytes is over the limit\n", n);
         std::abort();
     }
@@ -30,6 +47,7 @@ void* operator new(std::size_t n) {
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size);
 
