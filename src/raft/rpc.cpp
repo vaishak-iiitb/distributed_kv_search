@@ -10,6 +10,8 @@ constexpr std::uint8_t kTypeRequestVote = 1;
 constexpr std::uint8_t kTypeRequestVoteResponse = 2;
 constexpr std::uint8_t kTypeAppendEntries = 3;
 constexpr std::uint8_t kTypeAppendEntriesResponse = 4;
+constexpr std::uint8_t kTypeInstallSnapshot = 5;
+constexpr std::uint8_t kTypeInstallSnapshotResponse = 6;
 
 // Smallest possible encoded LogEntry: u64 term + u32 command length.
 // Used to bound the entry count before reserving memory.
@@ -177,6 +179,26 @@ std::uint8_t encode_body(const Message& msg, Writer& w) {
                 w.u64(m.read_round);
                 return kTypeAppendEntriesResponse;
             },
+            [&w](const InstallSnapshotRequest& m) -> std::uint8_t {
+                w.u64(m.term);
+                w.u32(m.leader_id);
+                w.u64(m.last_included_index);
+                w.u64(m.last_included_term);
+                w.u64(m.seq);
+                w.str(m.file_name);
+                w.str(m.data);
+                w.boolean(m.file_done);
+                w.boolean(m.done_all);
+                return kTypeInstallSnapshot;
+            },
+            [&w](const InstallSnapshotResponse& m) -> std::uint8_t {
+                w.u64(m.term);
+                w.u64(m.last_included_index);
+                w.u64(m.seq);
+                w.u64(m.next_seq);
+                w.boolean(m.installed);
+                return kTypeInstallSnapshotResponse;
+            },
         },
         msg);
 }
@@ -216,6 +238,25 @@ std::optional<Message> decode_body(std::uint8_t type, Reader& r) {
             AppendEntriesResponse m;
             if (!r.u64(m.term) || !r.boolean(m.success) || !r.u64(m.match_index) ||
                 !r.u64(m.read_round)) {
+                return std::nullopt;
+            }
+            out = m;
+            break;
+        }
+        case kTypeInstallSnapshot: {
+            InstallSnapshotRequest m;
+            if (!r.u64(m.term) || !r.u32(m.leader_id) || !r.u64(m.last_included_index) ||
+                !r.u64(m.last_included_term) || !r.u64(m.seq) || !r.str(m.file_name) ||
+                !r.str(m.data) || !r.boolean(m.file_done) || !r.boolean(m.done_all)) {
+                return std::nullopt;
+            }
+            out = std::move(m);
+            break;
+        }
+        case kTypeInstallSnapshotResponse: {
+            InstallSnapshotResponse m;
+            if (!r.u64(m.term) || !r.u64(m.last_included_index) || !r.u64(m.seq) ||
+                !r.u64(m.next_seq) || !r.boolean(m.installed)) {
                 return std::nullopt;
             }
             out = m;

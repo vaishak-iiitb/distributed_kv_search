@@ -1,0 +1,12 @@
+--- a/src/raft/raft_node.cpp	2026-12-14 11:17:54
++++ b/src/raft/raft_node.cpp	2026-12-14 11:17:54
+@@ -402,7 +402,8 @@
+     // BuildHeartbeatFor) always succeed. So look, every heartbeat round.
+     const RaftState& st = node_.state();
+     for (const auto& [peer, next] : st.next_index) {
+-        if (next <= st.log.base_index() && transfers_.count(peer) == 0) StartSnapshotTransferLocked(peer);
++        (void)next;  // MUTATION: no transfer starts here
++        (void)peer;
+     }
+     std::vector<std::pair<NodeId, std::uint64_t>> stalled;
+     for (const auto& [peer, t] : transfers_) {

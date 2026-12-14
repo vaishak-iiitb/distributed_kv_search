@@ -103,7 +103,9 @@ struct Received {
 using Event = std::variant<ElectionTimeout, Received<RequestVoteRequest>,
                            Received<RequestVoteResponse>,
                            Received<AppendEntriesRequest>,
-                           Received<AppendEntriesResponse>>;
+                           Received<AppendEntriesResponse>,
+                           Received<InstallSnapshotRequest>,    // M5
+                           Received<InstallSnapshotResponse>>;  // M5
 
 struct Outgoing {
     NodeId to;
@@ -119,6 +121,17 @@ struct HandleResult {
     // newly safe to apply to the state machine. Empty unless
     // commit_index advanced during this call. See design notes §3.1.
     std::vector<LogEntry> to_apply;
+
+    // Phase 5 (M5). Leader: peers whose next entry is at or below the log's
+    // base, so no AppendEntries can bring them up to date; the caller sends
+    // them a snapshot. A peer may be listed again while one is under way.
+    std::vector<NodeId> snapshot_needed;
+
+    // M5. Follower: an InstallSnapshotRequest of the current term arrived.
+    // The core has done the term check and queued an InstallSnapshotResponse
+    // carrying only its term; the caller stores the chunk, fills in seq,
+    // next_seq and installed, and on the last chunk calls install_snapshot().
+    bool snapshot_chunk_accepted = false;
 };
 
 HandleResult handle(RaftState& state, NodeId from, const Event& event,
@@ -143,5 +156,12 @@ HandleResult on_leader_log_durable(RaftState& state, std::size_t cluster_size);
 // within state.max_batch_entries and state.max_batch_bytes, at least one if
 // next <= last_index, and none if next > last_index (a heartbeat).
 AppendEntriesRequest build_append_entries(const RaftState& state, LogIndex next);
+
+// Phase 5 (M5). Follower: the snapshot through (index, term) is now this
+// node's state machine. If its log holds an entry at `index` with `term`,
+// the entries after it stay (Raft §7); otherwise the whole log goes.
+// commit_index and last_applied become `index`. Returns false, changing
+// nothing, if commit_index is already at or past `index` (an old snapshot).
+bool install_snapshot(RaftState& state, LogIndex index, Term term);
 
 }  // namespace raft

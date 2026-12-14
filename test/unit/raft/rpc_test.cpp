@@ -241,6 +241,35 @@ void test_concatenated_frames() {
 // is rejected, not accepted or crashed on.
 // ---------------------------------------------------------------------------
 
+// Phase 5 (M5).
+void test_roundtrip_install_snapshot() {
+    raft::InstallSnapshotRequest req;
+    req.term = 7;
+    req.leader_id = 2;
+    req.last_included_index = 123456789012ull;
+    req.last_included_term = 6;
+    req.seq = 41;
+    req.file_name = "sst_12.sst";
+    req.data = std::string("bin\0ary\xff", 9);
+    req.file_done = true;
+    req.done_all = false;
+    expect_roundtrip(req);
+    req.data.clear();
+    req.file_name = "MANIFEST";
+    req.done_all = true;
+    expect_roundtrip(req);
+    expect_roundtrip(raft::InstallSnapshotResponse{7, 123456789012ull, 41, 42, false});
+    expect_roundtrip(raft::InstallSnapshotResponse{7, 5, 3, 0, true});
+    // The new types sit after the old ones: AppendEntriesResponse keeps 4.
+    CHECK(static_cast<std::uint8_t>(raft::encode_frame(req)[4]) == 5);
+    CHECK(static_cast<std::uint8_t>(raft::encode_frame(raft::InstallSnapshotResponse{})[4]) == 6);
+    // Every prefix of a chunk frame needs more bytes; the whole one decodes.
+    const std::string frame = raft::encode_frame(req);
+    for (std::size_t n = 0; n < frame.size(); ++n) {
+        CHECK(raft::decode_frame(std::string_view(frame).substr(0, n)).status == raft::DecodeStatus::kNeedMore);
+    }
+}
+
 void test_unknown_type_is_corrupt() {
     std::string frame = raft::encode_frame(raft::RequestVoteResponse{1, true});
     frame[4] = static_cast<char>(99);  // type byte sits right after length
@@ -364,6 +393,7 @@ int main() {
     test_append_response_frame_layout();
     test_roundtrip_binary_and_empty_commands();
     test_roundtrip_extreme_values();
+    test_roundtrip_install_snapshot();
 
     test_every_prefix_needs_more();
     test_every_prefix_of_append_response_needs_more();

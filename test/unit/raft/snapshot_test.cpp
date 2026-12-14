@@ -4,9 +4,13 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "raft/fake_cluster.h"
 #include "raft/snapshot.h"
 #include "raft/state_machine.h"
 #include "storage/kv_engine.h"
@@ -236,6 +240,272 @@ void test_heartbeat_below_base_does_not_truncate() {
     CHECK(!r.truncated_to.has_value());
 }
 
+// --- pure core: InstallSnapshot -------------------------------------------
+
+RaftState LeaderWithBase(LogIndex log_len, LogIndex base) {
+    RaftState s;
+    s.self_id = 0;
+    s.role = Role::kLeader;
+    s.current_term = 3;
+    s.known_cluster_size = 3;
+    for (LogIndex i = 1; i <= log_len; ++i) s.log.append(i <= 4 ? 2 : 3, "e" + std::to_string(i));
+    s.commit_index = log_len;
+    s.last_applied = log_len;
+    s.log.compact_through(base);
+    return s;
+}
+
+void test_leader_needs_snapshot_when_next_is_compacted() {
+    RaftState s = LeaderWithBase(10, 6);
+    s.next_index[1] = 3;  // behind the base
+    s.match_index[1] = 2;
+    s.next_index[2] = 11;
+    s.match_index[2] = 10;
+    const ProposeResult p = propose(s, "e11");
+    CHECK(p.to_send.snapshot_needed.size() == 1 && p.to_send.snapshot_needed[0] == 1);
+    bool append_to_1 = false;
+    for (const auto& m : p.to_send.messages) append_to_1 = append_to_1 || m.to == 1;
+    CHECK(!append_to_1);
+    CHECK(s.in_flight.count(1) == 0);
+
+    // A rejection that backs next down to the base asks for one too.
+    s.next_index[1] = 7;
+    AppendEntriesResponse no;
+    no.term = 3;
+    const HandleResult r = handle(s, 1, Received<AppendEntriesResponse>{no}, 3);
+    CHECK(s.next_index[1] == 6);
+    CHECK(r.snapshot_needed.size() == 1 && r.messages.empty());
+    // next = base + 1 is fine: prev is the base, whose term is known.
+    s.next_index[1] = 8;
+    const HandleResult r2 = handle(s, 1, Received<AppendEntriesResponse>{no}, 3);
+    CHECK(s.next_index[1] == 7 && r2.snapshot_needed.empty() && r2.messages.size() == 1);
+}
+
+InstallSnapshotRequest Chunk(Term term, LogIndex index, Term index_term) {
+    InstallSnapshotRequest r;
+    r.term = term;
+    r.leader_id = 0;
+    r.last_included_index = index;
+    r.last_included_term = index_term;
+    r.seq = 4;
+    r.file_name = "MANIFEST";
+    r.done_all = true;
+    return r;
+}
+
+void test_follower_rejects_snapshot_from_old_term() {
+    RaftState s;
+    s.self_id = 1;
+    s.current_term = 5;
+    const HandleResult r = handle(s, 0, Received<InstallSnapshotRequest>{Chunk(4, 10, 4)}, 3);
+    CHECK(!r.snapshot_chunk_accepted);
+    CHECK(r.messages.size() == 1);
+    const auto* resp = r.messages.empty() ? nullptr : std::get_if<InstallSnapshotResponse>(&r.messages[0].message);
+    CHECK(resp != nullptr && resp->term == 5 && !resp->installed && resp->seq == 4);
+
+    RaftState c;  // a candidate in the same term steps down and accepts
+    c.self_id = 1;
+    c.current_term = 4;
+    c.role = Role::kCandidate;
+    const HandleResult r2 = handle(c, 0, Received<InstallSnapshotRequest>{Chunk(4, 10, 4)}, 3);
+    CHECK(r2.snapshot_chunk_accepted && c.role == Role::kFollower);
+}
+
+void test_install_snapshot_keeps_a_matching_suffix() {
+    RaftState s;
+    for (int i = 1; i <= 10; ++i) s.log.append(i <= 6 ? 2 : 3, "e" + std::to_string(i));
+    s.commit_index = 3;
+    s.last_applied = 3;
+    CHECK(install_snapshot(s, 6, 2));
+    CHECK(s.log.base_index() == 6 && s.log.last_index() == 10);
+    CHECK(s.commit_index == 6 && s.last_applied == 6);
+}
+
+void test_install_snapshot_drops_a_conflicting_log() {
+    RaftState s;
+    for (int i = 1; i <= 10; ++i) s.log.append(2, "e" + std::to_string(i));
+    s.commit_index = 3;
+    s.last_applied = 3;
+    CHECK(install_snapshot(s, 8, 5));  // entry 8 has term 2, not 5
+    CHECK(s.log.base_index() == 8 && s.log.last_index() == 8 && s.log.last_term() == 5);
+    RaftState t;  // and a log that is too short
+    t.log.append(1, "a");
+    CHECK(install_snapshot(t, 20, 4));
+    CHECK(t.log.base_index() == 20 && t.log.last_index() == 20 && t.commit_index == 20);
+}
+
+void test_install_snapshot_ignores_an_old_one() {
+    RaftState s;
+    for (int i = 1; i <= 10; ++i) s.log.append(2, "e" + std::to_string(i));
+    s.commit_index = 9;
+    s.last_applied = 9;
+    CHECK(!install_snapshot(s, 9, 2));
+    CHECK(!install_snapshot(s, 4, 2));
+    CHECK(s.log.base_index() == 0 && s.log.last_index() == 10 && s.commit_index == 9);
+}
+
+void test_installed_reply_moves_the_leader_on() {
+    RaftState s = LeaderWithBase(10, 6);
+    s.next_index[1] = 3;
+    s.match_index[1] = 2;
+    s.next_index[2] = 11;
+    s.match_index[2] = 10;
+    InstallSnapshotResponse resp;
+    resp.term = 3;
+    resp.last_included_index = 6;
+    resp.installed = false;  // a chunk, not the end: the core does nothing
+    HandleResult r = handle(s, 1, Received<InstallSnapshotResponse>{resp}, 3);
+    CHECK(s.match_index[1] == 2 && r.messages.empty());
+    resp.installed = true;
+    r = handle(s, 1, Received<InstallSnapshotResponse>{resp}, 3);
+    CHECK(s.match_index[1] == 6 && s.next_index[1] == 7);
+    CHECK(r.messages.size() == 1);  // entries 7..10 follow at once
+    if (r.messages.size() == 1) {
+        const auto* ae = std::get_if<AppendEntriesRequest>(&r.messages[0].message);
+        CHECK(ae != nullptr && ae->prev_log_index == 6 && ae->prev_log_term == 3 && ae->entries.size() == 4);
+    }
+    // A reply from a later term deposes the leader.
+    resp.term = 9;
+    handle(s, 1, Received<InstallSnapshotResponse>{resp}, 3);
+    CHECK(s.role == Role::kFollower && s.current_term == 9);
+}
+
+// --- FakeCluster: random runs with compaction and installs -------------------
+
+// What RaftNode sends as a heartbeat: a batch from next_index, or, to a peer
+// that needs a snapshot, an empty request at index 0 plus the snapshot again
+// (RaftNode resends a snapshot chunk that goes unanswered).
+void Heartbeats(FakeCluster& cluster, NodeId leader) {
+    const RaftState& L = cluster.node(leader);
+    for (NodeId peer = 0; peer < cluster.node_count(); ++peer) {
+        if (peer == leader) continue;
+        const auto it = L.next_index.find(peer);
+        const LogIndex next = it == L.next_index.end() ? L.log.last_index() + 1 : it->second;
+        if (next <= L.log.base_index()) {
+            AppendEntriesRequest hb;
+            hb.term = L.current_term;
+            hb.leader_id = leader;
+            hb.leader_commit = L.commit_index;
+            cluster.inject(peer, leader, Received<AppendEntriesRequest>{hb});
+            InstallSnapshotRequest snap = Chunk(L.current_term, L.log.base_index(), L.log.base_term());
+            snap.leader_id = leader;
+            cluster.inject(peer, leader, Received<InstallSnapshotRequest>{snap});
+        } else {
+            cluster.inject(peer, leader, Received<AppendEntriesRequest>{build_append_entries(L, next)});
+        }
+    }
+}
+
+std::optional<NodeId> Leader(const FakeCluster& c) {
+    std::optional<NodeId> best;
+    for (NodeId n = 0; n < c.node_count(); ++n) {
+        if (c.node(n).role == Role::kLeader && (!best || c.node(n).current_term > c.node(*best).current_term)) best = n;
+    }
+    return best;
+}
+
+// Every committed entry, once seen at an index, is the same entry forever,
+// on every node (State Machine Safety).
+struct CommittedHistory {
+    std::map<LogIndex, LogEntry> seen;
+    bool ok = true;
+    void Observe(const FakeCluster& c) {
+        for (NodeId n = 0; n < c.node_count(); ++n) {
+            const RaftState& s = c.node(n);
+            for (LogIndex i = s.log.base_index() + 1; i <= s.commit_index; ++i) {
+                const auto e = s.log.at(i);
+                if (!e) continue;
+                const auto [it, inserted] = seen.emplace(i, *e);
+                if (!inserted && !(it->second == *e)) ok = false;
+            }
+        }
+    }
+};
+
+void test_random_runs_with_compaction_and_installs() {
+    constexpr int kSeeds = 300;
+    int converged = 0, safe = 0;
+    std::size_t installs = 0;
+    for (int seed = 1; seed <= kSeeds; ++seed) {
+        FakeCluster cluster(5, static_cast<std::uint64_t>(seed));
+        std::mt19937_64 rng(static_cast<std::uint64_t>(seed) * 104729);
+        CommittedHistory history;
+        cluster.inject(0, 0, ElectionTimeout{});
+        cluster.drain_random();
+        int proposed = 0;
+        for (int round = 0; round < 60; ++round) {
+            const auto leader = Leader(cluster);
+            if (leader) {
+                const int burst = static_cast<int>(rng() % 5);
+                for (int i = 0; i < burst; ++i) {
+                    cluster.propose(*leader, "s" + std::to_string(seed) + "-" + std::to_string(proposed++));
+                }
+            }
+            const int ticks = static_cast<int>(rng() % 15);
+            for (int t = 0; t < ticks && cluster.tick_random(); ++t) {
+            }
+            if (rng() % 4 == 0) cluster.drop_one([](const InFlight&) { return true; });
+            if (rng() % 3 == 0) {  // a node snapshots and drops most of its log
+                const NodeId n = static_cast<NodeId>(rng() % 5);
+                const LogIndex applied = cluster.node(n).last_applied;
+                cluster.compact(n, applied > 2 ? applied - rng() % 3 : 0);
+            }
+            if (leader && rng() % 3 == 0) Heartbeats(cluster, *leader);
+            if (rng() % 15 == 0) {  // an election somewhere
+                const NodeId n = static_cast<NodeId>(rng() % 5);
+                cluster.inject(n, n, ElectionTimeout{});
+            }
+            history.Observe(cluster);
+        }
+        // Faults stop; the leader (electing one if needed) finishes the job.
+        for (int i = 0; i < 10; ++i) {
+            cluster.drain_random(100000);
+            if (!Leader(cluster)) cluster.inject(static_cast<NodeId>(i % 5), static_cast<NodeId>(i % 5), ElectionTimeout{});
+            cluster.drain_random(100000);
+            if (const auto l = Leader(cluster)) {
+                cluster.propose(*l, "final-" + std::to_string(i));  // an entry of its term commits the rest
+                cluster.drain_random(100000);
+                Heartbeats(cluster, *l);
+            }
+            history.Observe(cluster);
+        }
+        cluster.drain_random(100000);
+        if (const auto l = Leader(cluster)) Heartbeats(cluster, *l);
+        cluster.drain_random(100000);
+        history.Observe(cluster);
+
+        const auto l = Leader(cluster);
+        bool ok = l.has_value() && has_single_leader_for_latest_term(cluster);
+        for (NodeId n = 0; ok && n < 5; ++n) {
+            ok = logs_equal(cluster.node(*l), cluster.node(n)) &&
+                 cluster.node(n).commit_index == cluster.node(*l).log.last_index();
+        }
+        if (!ok) {
+            std::fprintf(stderr, "seed %d did not converge (leader %d, single %d)\n", seed,
+                         l ? static_cast<int>(*l) : -1, static_cast<int>(has_single_leader_for_latest_term(cluster)));
+            for (NodeId n = 0; n < 5; ++n) {
+                const RaftState& x = cluster.node(n);
+                const auto ni = l ? cluster.node(*l).next_index.find(n) : cluster.node(0).next_index.end();
+                std::fprintf(stderr, "  node %u role %d term %llu base %llu last %llu commit %llu next@leader %lld match@leader %lld inflight %d\n", n,
+                             static_cast<int>(x.role), (unsigned long long)x.current_term, (unsigned long long)x.log.base_index(),
+                             (unsigned long long)x.log.last_index(), (unsigned long long)x.commit_index,
+                             l && ni != cluster.node(*l).next_index.end() ? (long long)ni->second : -1LL,
+                             l && cluster.node(*l).match_index.count(n) ? (long long)cluster.node(*l).match_index.at(n) : -1LL,
+                             l ? (int)cluster.node(*l).in_flight.count(n) : -1);
+            }
+        }
+        if (!history.ok) std::fprintf(stderr, "seed %d: a committed entry changed\n", seed);
+        CHECK(ok);
+        CHECK(history.ok);
+        converged += ok ? 1 : 0;
+        safe += history.ok ? 1 : 0;
+        installs += cluster.snapshots_installed();
+    }
+    std::printf("random runs with compaction: %d of %d converged, %d of %d safe, %zu snapshot installs\n",
+                converged, kSeeds, safe, kSeeds, installs);
+    CHECK(installs > 0);  // the runs did exercise InstallSnapshot
+}
+
 }  // namespace
 
 int main() {
@@ -249,6 +519,13 @@ int main() {
     test_follower_accepts_prev_below_its_base();
     test_follower_checks_prev_at_its_base();
     test_heartbeat_below_base_does_not_truncate();
+    test_leader_needs_snapshot_when_next_is_compacted();
+    test_follower_rejects_snapshot_from_old_term();
+    test_install_snapshot_keeps_a_matching_suffix();
+    test_install_snapshot_drops_a_conflicting_log();
+    test_install_snapshot_ignores_an_old_one();
+    test_installed_reply_moves_the_leader_on();
+    test_random_runs_with_compaction_and_installs();
     std::error_code ec;
     fs::remove_all(kRoot, ec);
     if (g_failures == 0) {

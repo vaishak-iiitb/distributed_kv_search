@@ -20,13 +20,14 @@ linked doc. The file list is in [REPO_TREE.md](REPO_TREE.md).
 
 ## Known limitations
 
-1. No snapshotting or log compaction (Step 6 skipped): the Raft log grows
+1. ~~No snapshotting or log compaction (Step 6 skipped): the Raft log grows
    forever and is replayed in full on restart. `src/raft/snapshot.{h,cpp}`
-   are empty. **Partly done in Phase 5 (M5)**: local snapshots, log
-   compaction and restart from a snapshot
-   ([phase5/snapshots.md](phase5/snapshots.md)). They stay off by default
-   until InstallSnapshot lands, because a follower behind a leader's
-   compacted log cannot catch up without it.
+   are empty.~~ **Fixed in Phase 5 (M5)**: LSM-checkpoint snapshots every
+   10,000 applied entries, log compaction, restart from the newest
+   snapshot, and InstallSnapshot for followers behind a leader's compacted
+   log ([phase5/snapshots.md](phase5/snapshots.md)). Evidence:
+   `log_growth_test`, `snapshot_install_test`, `snapshot_test`, and chaos
+   runs with snapshots every 50 entries.
 2. No membership changes, data migration or resharding; shard-map changes
    are limited to ones that keep every key's owner and node list.
 3. ~~Durability: plain `fsync` (not `F_FULLFSYNC` on macOS) for Raft state;

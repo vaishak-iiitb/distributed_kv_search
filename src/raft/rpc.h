@@ -96,8 +96,52 @@ struct AppendEntriesResponse {
     }
 };
 
+// Phase 5 (M5). A leader sends a snapshot to a follower whose next entry
+// it no longer holds in its log. The snapshot (its SSTables, then its
+// MANIFEST) goes as a numbered sequence of chunks, one in flight at a time.
+// The follower takes only the chunk numbered `next_seq` of what it has
+// staged, and a chunk with seq 0 starts the staging over; it always replies
+// with the seq it wants next. So a lost, duplicated or reordered chunk, or a
+// follower that restarted, all come down to "send chunk next_seq again".
+struct InstallSnapshotRequest {
+    Term term = 0;
+    NodeId leader_id = 0;
+    LogIndex last_included_index = 0;
+    Term last_included_term = 0;
+    std::uint64_t seq = 0;   // this chunk's number, from 0
+    std::string file_name;   // a file of the snapshot directory
+    std::string data;        // the next bytes of that file
+    bool file_done = false;  // the last chunk of file_name
+    bool done_all = false;   // the last chunk of the snapshot (of its MANIFEST)
+
+    bool operator==(const InstallSnapshotRequest& o) const {
+        return term == o.term && leader_id == o.leader_id &&
+               last_included_index == o.last_included_index &&
+               last_included_term == o.last_included_term && seq == o.seq &&
+               file_name == o.file_name && data == o.data && file_done == o.file_done &&
+               done_all == o.done_all;
+    }
+};
+
+struct InstallSnapshotResponse {
+    Term term = 0;
+    LogIndex last_included_index = 0;  // of the request answered
+    std::uint64_t seq = 0;             // of the request answered
+    std::uint64_t next_seq = 0;        // the chunk the follower wants next
+    // The follower now holds the snapshot (or had already committed past
+    // it): the leader may continue from last_included_index + 1.
+    bool installed = false;
+
+    bool operator==(const InstallSnapshotResponse& o) const {
+        return term == o.term && last_included_index == o.last_included_index && seq == o.seq &&
+               next_seq == o.next_seq && installed == o.installed;
+    }
+};
+
+// New types are appended, so the existing ones keep their type bytes.
 using Message = std::variant<RequestVoteRequest, RequestVoteResponse,
-                             AppendEntriesRequest, AppendEntriesResponse>;
+                             AppendEntriesRequest, AppendEntriesResponse,
+                             InstallSnapshotRequest, InstallSnapshotResponse>;
 
 // Frame header is a u32 length. Largest payload (type byte + fields) we accept.
 inline constexpr std::size_t kFrameHeaderBytes = 4;

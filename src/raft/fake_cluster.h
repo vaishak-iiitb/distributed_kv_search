@@ -55,6 +55,15 @@ public:
 
     std::size_t drain_random(std::size_t max_ticks = 10000);
 
+    // Phase 5 (M5). Compacts node `id`'s log through min(`through`, its
+    // last_applied), as a snapshot would. FakeCluster models a snapshot
+    // without content: when a leader reports snapshot_needed for a peer, it
+    // queues one InstallSnapshotRequest for the leader's base (a single
+    // chunk, done_all), and on delivery the follower calls install_snapshot()
+    // and answers as PersistentRaftNode does. Returns the new base.
+    LogIndex compact(NodeId id, LogIndex through);
+    std::size_t snapshots_installed() const { return snapshots_installed_; }
+
     template <typename Pred>
     bool drop_one(Pred pred) {
         for (std::size_t i = 0; i < queue_.size(); ++i) {
@@ -69,16 +78,20 @@ public:
 private:
     void deliver_at(std::size_t index);
     void enqueue_outputs(NodeId sender, const HandleResult& result);
+    void take_snapshot_chunk(NodeId target, const Event& event, HandleResult& result);  // M5
 
     std::vector<RaftState> nodes_;
     std::deque<InFlight> queue_;
     std::mt19937_64 rng_;
+    std::size_t snapshots_installed_ = 0;
 };
 
 bool has_single_leader_for_latest_term(const FakeCluster& cluster);
 
 // Step 4: true iff `a` and `b` have identical logs — same length, and
-// every entry's term and command match at every index. Used by
+// every entry's term and command match at every index. M5: indexes at or
+// below either log's base are not compared (a snapshot covers them), but
+// a base must agree on its term with the other log's entry there. Used by
 // replication tests to check followers actually converged with the
 // leader, since there is no commit/apply signal yet to check instead
 // (see design notes §4's table — that arrives in Step 7).

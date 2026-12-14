@@ -5,15 +5,15 @@ again on top of the KV state already on disk (STATUS.md, limitation #1).
 This milestone has two parts:
 
 1. Local snapshots. A node checkpoints its own KV engine, drops the log
-   before the checkpoint, and restarts from it. Done; this section.
+   before the checkpoint, and restarts from it.
 2. InstallSnapshot. A leader sends a snapshot to a follower whose next
-   entry it no longer holds. Not done yet.
+   entry it no longer holds.
 
-Until part 2 lands, snapshots are off by default
-(`RaftNodeConfig::snapshot_threshold_entries = 0`). Once a leader compacts
-its log, a follower that needs an entry from before the leader's base
-cannot catch up from the log, and only InstallSnapshot can bring it back.
-Nothing outside the tests turns snapshots on yet.
+Both are done. Snapshots are on by default:
+`RaftNodeConfig::snapshot_threshold_entries = 10000` and
+`snapshot_keep_entries = 1000`. Setting the threshold to 0 turns them off.
+`KV_SNAPSHOT_THRESHOLD` and `KV_SNAPSHOT_KEEP` override both values in any
+process (a test knob for the chaos runs).
 
 ## What a snapshot is
 
@@ -110,6 +110,77 @@ Two crash states need care:
   file. The node aborts with a message instead of serving a state with a
   hole in it.
 
+## InstallSnapshot
+
+**Messages** (`rpc.h`, type bytes 5 and 6, appended so the older types
+keep theirs). A snapshot travels as a numbered sequence of chunks of at most
+`snapshot_chunk_bytes` (1 MiB): each SSTable in order, then the `MANIFEST`.
+
+- `InstallSnapshotRequest` carries the snapshot's index and term, the
+  chunk's `seq`, a file name, the data, and two flags: `file_done` and
+  `done_all`.
+- `InstallSnapshotResponse` carries the answered `seq`, the `next_seq` the
+  follower wants, and `installed`.
+
+The follower stores only the chunk numbered `next_seq` of what it has
+staged, and `seq` 0 starts the staging over. So a lost, duplicated or
+reordered chunk, a follower that restarted mid-transfer, and a leader that
+changed all come down to "send chunk `next_seq`". The leader keeps one
+chunk in flight per follower, and resends it after ten heartbeat intervals
+without an answer.
+
+**Who does what.**
+
+- **Pure core** (`state_machine.cpp`):
+  - A leader whose `next_index` for a peer is at or below its log's base
+    reports the peer in `HandleResult::snapshot_needed` instead of sending
+    AppendEntries. This covers proposals, acks and rejections.
+  - The follower's term check is the same as for AppendEntries. A request
+    from an old term is refused with the follower's term, and a candidate
+    in the same term steps down.
+  - `install_snapshot(state, index, term)` keeps the log after `index` if
+    the entry there has `term`, and drops the whole log otherwise (Raft §7).
+    It ignores a snapshot at or below `commit_index`.
+  - An `installed` reply sets `match_index` to the snapshot's index, and
+    the next batch of entries goes out at once.
+- **`RaftNode`** runs the transfer. On each heartbeat round it also starts
+  one for any peer whose next entry is compacted away. A rejection is not
+  enough to catch every such peer. If a follower was down when its last
+  request was lost, the leader still counts that request as in flight, and
+  heartbeats to a peer that needs a snapshot go at index 0. Those always
+  succeed and move nothing. Without the per-round check the follower never
+  caught up (`snapshot_install_test` case 1: no chunk was ever sent). If
+  the snapshot being sent is pruned (two newer ones exist), the transfer
+  restarts with the newest one.
+- **`PersistentRaftNode`** stages chunks in
+  `<kv_data_dir>/snapshots/incoming`. Each file is synced when its last
+  chunk arrives. On the `MANIFEST` chunk it runs the install:
+  1. Decode the manifest and check every file's size.
+  2. Rename the directory into place as `snap-<index>` and sync it. From
+     here on, a restart rebuilds the state machine from it.
+  3. Install into the core, then rewrite the log file.
+  4. Swap in a KV engine built from the snapshot, and restore the dedup
+     table.
+
+  A follower that has already committed past the snapshot answers
+  `installed` at once. That also covers an install whose reply was lost.
+
+**Heartbeats.** A peer that needs a snapshot gets heartbeats with
+`prev_log_index = 0`. They always pass its log check, reset its election
+timer, and echo the ReadIndex round, and their replies (match 0) move
+nothing. A snapshot chunk from the current leader also resets a follower's
+election timer.
+
+**Restart after an install.** If the log disagrees with the snapshot at
+its last index (a crash after the snapshot was moved into place but before
+the log was rewritten), the whole log goes, as `install_snapshot` would
+have done.
+
+**A failed log rewrite** after the base moved (compaction, install,
+restore) stops the process (`RewriteLogOrDie`). The log file would no
+longer match the in-memory log, and the next append would land at the
+wrong index.
+
 ## Changes from the plan
 
 - **No per-file CRCs in the manifest, only sizes.** A CRC would read all
@@ -119,6 +190,9 @@ Two crash states need care:
   rest, and nothing else in the engine checks for that either.
 - **Snapshots are taken at apply time, not from the driving loop** (see
   above).
+- **InstallSnapshot carries no ReadIndex round.** Heartbeats to a peer
+  that needs a snapshot still echo the round, so reads are confirmed as
+  before.
 - **The log is rewritten under the node lock.** It holds only the kept
   tail plus anything newer, so the rewrite is short. Its cost is part of
   the snapshot pause, which is still to be measured.
@@ -157,6 +231,36 @@ Two crash states need care:
   5. A snapshot next to an uncompacted full log: the restart applies only
      what follows the snapshot.
 
+  6. `snapshots` is a plain file, so every snapshot fails: the log file
+     keeps every entry (base 0), and a restart has every write.
+- `rpc_test`: both new messages round-trip, keep type bytes 5 and 6, and
+  every prefix of a chunk frame asks for more bytes.
+- `snapshot_test`, pure core:
+  - a leader reports `snapshot_needed` instead of sending AppendEntries
+    when `next_index` is at or below its base, after a proposal or a
+    rejection (and not at base + 1);
+  - a stale-term chunk is refused, and a candidate steps down;
+  - `install_snapshot` keeps a matching suffix, drops a conflicting or
+    short log, and ignores an old snapshot;
+  - an `installed` reply moves the leader on, and a later term deposes it;
+  - 300 random 5-node `FakeCluster` runs mix reordering, loss, elections,
+    random compaction and installs. All 300 converge, with 446 installs.
+    In every run, a committed entry seen at an index never changes on any
+    node.
+- `snapshot_install_test` (3 nodes; threshold 50, keep 20, 4 KiB chunks):
+  1. C is down for 2,000 writes. It installs a 63-chunk snapshot,
+     converges, gets 300 later writes through the log, and, once elected
+     leader, reads all 2,000 keys back correctly.
+  2. The transfer to C stalls after k of 32 chunks (C drops the rest), for
+     k = 1, 8, 16 and 31. C restarts, starts over from chunk 0 and
+     converges.
+  3. The leader stops 3 chunks into a transfer. The new leader sends its
+     own snapshot and C converges.
+
+  The first version of this test failed 2 of 20 runs. When C was elected
+  first, the test restarted it and assumed another node would win, and C
+  sometimes won again. The test now stops C before waiting for a leader.
+
 Mutations (`test/mutations/`, results in `docs/mutations.md`):
 
 | patch | the bug | caught by |
@@ -164,5 +268,13 @@ Mutations (`test/mutations/`, results in `docs/mutations.md`):
 | `snapshot-drops-dedup` | restart does not restore the dedup table | `log_growth_test` case 2 |
 | `restore-keeps-short-log` | restart keeps a log that ends before the snapshot | `log_growth_test` case 4 |
 | `snapshot-off-by-one` | the snapshot claims `last_applied + 1` | `log_growth_test` |
+| `compact-before-manifest-durable` | the log is compacted before the snapshot exists | `log_growth_test` case 6 |
+| `install-keeps-conflicting-suffix` | an install keeps the log after the snapshot without checking the term there | `snapshot_test` (`install_snapshot` unit case; the 300 random runs do not catch it) |
+| `heartbeat-starts-no-transfer` | only a rejection starts a transfer | `snapshot_install_test` case 1 |
 
-Each was killed in 3 of 3 runs.
+Each was killed in 3 of 3 runs. Five older patches stopped applying once
+this milestone's changes moved code around (`partial-ack-resends`,
+`propose-ignores-in-flight`, `restore-keeps-short-log`,
+`rewrite-no-dir-sync`, `torn-tail-not-cut`). They were regenerated with the
+same bug against the current code. `no-noop-no-barrier`, `putv-equal-wins`
+and `putv-unconditional` were already stale before M5 and still are.

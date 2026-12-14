@@ -25,6 +25,9 @@ struct NodeCounters {
     std::atomic<std::uint64_t> client_requests{0}; // lines handled by ClientServer
     std::atomic<std::uint64_t> client_connections{0};  // connections accepted by ClientServer
     std::atomic<std::uint64_t> snapshots_taken{0};  // M5: snapshots this node made of its own state
+    std::atomic<std::uint64_t> snapshots_installed{0};       // M5: snapshots installed from a leader
+    std::atomic<std::uint64_t> snapshot_chunks_sent{0};      // M5: InstallSnapshot chunks sent (resends too)
+    std::atomic<std::uint64_t> snapshot_chunks_received{0};  // M5: InstallSnapshot chunks stored
 
     static void Add(std::atomic<std::uint64_t>& c, std::uint64_t n = 1) {
         c.fetch_add(n, std::memory_order_relaxed);
@@ -41,7 +44,10 @@ struct NodeCounters {
                " append_entries_empty=" + v(append_entries_empty) + " entries_sent=" + v(entries_sent) +
                " append_entries_rejected=" + v(append_entries_rejected) +
                " read_rounds=" + v(read_rounds) + " client_requests=" + v(client_requests) +
-               " client_connections=" + v(client_connections) + " snapshots_taken=" + v(snapshots_taken);
+               " client_connections=" + v(client_connections) + " snapshots_taken=" + v(snapshots_taken) +
+               " snapshots_installed=" + v(snapshots_installed) +
+               " snapshot_chunks_sent=" + v(snapshot_chunks_sent) +
+               " snapshot_chunks_received=" + v(snapshot_chunks_received);
     }
 };
 

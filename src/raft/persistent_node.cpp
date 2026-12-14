@@ -3,6 +3,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "storage/file_sync.h"
 
 namespace raft {
 
@@ -46,28 +50,7 @@ void PersistentRaftNode::RestoreFromSnapshot() {
         std::abort();
     }
 
-    // The engine directory may be ahead of the snapshot (it applied entries
-    // after it) or behind a newer snapshot installed from a leader. Neither
-    // is trusted: it becomes exactly the snapshot's SSTables.
-    std::error_code ec;
-    fs::create_directories(kv_data_dir_, ec);
-    for (const auto& e : fs::directory_iterator(kv_data_dir_, ec)) {
-        const std::string name = e.path().filename().string();
-        const bool engine_file = (name.rfind("wal_", 0) == 0 && name.size() > 4 &&
-                                  name.compare(name.size() - 4, 4, ".log") == 0) ||
-                                 (name.rfind("sst_", 0) == 0 && name.size() > 4 &&
-                                  name.compare(name.size() - 4, 4, ".sst") == 0);
-        if (engine_file) fs::remove(e.path(), ec);
-    }
-    for (const SnapshotFile& f : meta.files) {
-        fs::create_hard_link(snap->dir + "/" + f.name, kv_data_dir_ + "/" + f.name, ec);
-        if (ec) {
-            std::fprintf(stderr, "snapshot %s: cannot link %s into %s: %s\n", snap->dir.c_str(),
-                         f.name.c_str(), kv_data_dir_.c_str(), ec.message().c_str());
-            std::abort();  // the engine directory is now incomplete; never serve from it
-        }
-    }
-    kv_engine_ = std::make_unique<KVEngine>(kv_data_dir_);
+    LoadEngineFrom(*snap);
 
     snapshot_index_ = meta.last_included_index;
     state_.commit_index = meta.last_included_index;
@@ -80,12 +63,156 @@ void PersistentRaftNode::RestoreFromSnapshot() {
     // to the snapshot are then known only through it.
     if (state_.log.last_index() < meta.last_included_index) {
         state_.log.reset(meta.last_included_index, meta.last_included_term);
-        if (!log_store_.Rewrite(state_.log)) {
-            std::fprintf(stderr, "raft log: rewrite after restoring snapshot %llu failed\n",
-                         static_cast<unsigned long long>(meta.last_included_index));
-            std::abort();  // appends would land at the wrong indexes
+        RewriteLogOrDie("restoring a snapshot past the log's end");
+    } else if (meta.last_included_index > state_.log.base_index() &&
+               state_.log.term_at(meta.last_included_index) != meta.last_included_term) {
+        // A snapshot installed from a leader, then a crash before the log was
+        // rewritten: the old log disagrees with it, so all of it goes (Raft §7).
+        state_.log.reset(meta.last_included_index, meta.last_included_term);
+        RewriteLogOrDie("restoring a snapshot the log conflicts with");
+    }
+}
+
+void PersistentRaftNode::LoadEngineFrom(const LoadedSnapshot& snap) {
+    namespace fs = std::filesystem;
+    // The engine directory may be ahead of the snapshot (it applied entries
+    // after it) or behind it (a snapshot installed from a leader). Neither is
+    // trusted: it becomes exactly the snapshot's SSTables.
+    kv_engine_.reset();
+    std::error_code ec;
+    fs::create_directories(kv_data_dir_, ec);
+    for (const auto& e : fs::directory_iterator(kv_data_dir_, ec)) {
+        const std::string name = e.path().filename().string();
+        const bool engine_file = (name.rfind("wal_", 0) == 0 && name.size() > 4 &&
+                                  name.compare(name.size() - 4, 4, ".log") == 0) ||
+                                 (name.rfind("sst_", 0) == 0 && name.size() > 4 &&
+                                  name.compare(name.size() - 4, 4, ".sst") == 0);
+        if (engine_file) fs::remove(e.path(), ec);
+    }
+    for (const SnapshotFile& f : snap.meta.files) {
+        fs::create_hard_link(snap.dir + "/" + f.name, kv_data_dir_ + "/" + f.name, ec);
+        if (ec) {
+            std::fprintf(stderr, "snapshot %s: cannot link %s into %s: %s\n", snap.dir.c_str(),
+                         f.name.c_str(), kv_data_dir_.c_str(), ec.message().c_str());
+            std::abort();  // the engine directory is now incomplete; never serve from it
         }
     }
+    kv_engine_ = std::make_unique<KVEngine>(kv_data_dir_);
+}
+
+void PersistentRaftNode::RewriteLogOrDie(const char* why) {
+    if (log_store_.Rewrite(state_.log)) {
+        RefreshDurableIndex();
+        return;
+    }
+    std::fprintf(stderr, "raft log: rewrite failed (%s); stopping: later appends would land at the wrong indexes\n",
+                 why);
+    std::abort();
+}
+
+void PersistentRaftNode::TakeSnapshotChunk(const InstallSnapshotRequest& req, HandleResult& result) {
+    namespace fs = std::filesystem;
+    InstallSnapshotResponse* resp = nullptr;
+    for (auto& out : result.messages) {
+        if (auto* r = std::get_if<InstallSnapshotResponse>(&out.message)) resp = r;
+    }
+    if (resp == nullptr) return;
+    const std::string dir = snapshots_.root() + "/incoming";
+    std::error_code ec;
+
+    // Already committed through it (an install whose reply was lost, or a
+    // leader that does not know how far we are): nothing to store.
+    if (state_.commit_index >= req.last_included_index) {
+        resp->next_seq = req.seq + 1;
+        resp->installed = true;
+        return;
+    }
+    if (req.seq == 0) {  // a transfer starts (or starts over)
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        incoming_ = Incoming{!ec, req.last_included_index, req.last_included_term, 0};
+    }
+    const bool same = incoming_.active && incoming_.index == req.last_included_index &&
+                      incoming_.term == req.last_included_term;
+    if (!same || req.seq != incoming_.next_seq) {
+        resp->next_seq = same ? incoming_.next_seq : 0;  // "send that one" / "start over"
+        return;
+    }
+    const std::string& name = req.file_name;
+    const bool bad_name = name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos ||
+                          (req.done_all && name != "MANIFEST");
+    bool ok = !bad_name;
+    if (ok) {
+        std::ofstream out(dir + "/" + name, std::ios::binary | std::ios::app);
+        out.write(req.data.data(), static_cast<std::streamsize>(req.data.size()));
+        out.flush();
+        ok = static_cast<bool>(out);
+    }
+    if (ok && req.file_done && RaftFsyncEnabled()) ok = filesync::SyncFile(dir + "/" + name);
+    if (!ok) {
+        std::fprintf(stderr, "snapshot chunk %llu of %s rejected (%s)\n", static_cast<unsigned long long>(req.seq),
+                     name.c_str(), bad_name ? "bad file name" : "write failed");
+        incoming_ = Incoming{};
+        resp->next_seq = 0;
+        return;
+    }
+    NodeCounters::Add(counters_.snapshot_chunks_received);
+    resp->next_seq = ++incoming_.next_seq;
+    if (req.done_all) {
+        resp->installed = InstallStagedSnapshot(req);
+        if (!resp->installed) resp->next_seq = 0;
+        incoming_ = Incoming{};
+    }
+}
+
+bool PersistentRaftNode::InstallStagedSnapshot(const InstallSnapshotRequest& req) {
+    namespace fs = std::filesystem;
+    const std::string dir = snapshots_.root() + "/incoming";
+    const bool sync = RaftFsyncEnabled();
+    std::error_code ec;
+
+    // The same checks LoadLatest makes, before anything changes.
+    std::ifstream in(dir + "/MANIFEST", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const auto meta = DecodeManifest(text.str());
+    if (!meta || meta->last_included_index != req.last_included_index ||
+        meta->last_included_term != req.last_included_term) {
+        std::fprintf(stderr, "snapshot %llu from leader: bad MANIFEST\n",
+                     static_cast<unsigned long long>(req.last_included_index));
+        return false;
+    }
+    for (const SnapshotFile& f : meta->files) {
+        const auto size = fs::file_size(dir + "/" + f.name, ec);
+        if (ec || size != f.size) {
+            std::fprintf(stderr, "snapshot %llu from leader: %s missing or the wrong size\n",
+                         static_cast<unsigned long long>(req.last_included_index), f.name.c_str());
+            return false;
+        }
+    }
+
+    // 1. The snapshot becomes durable and visible: a restart from here on
+    //    rebuilds the state machine from it (RestoreFromSnapshot), whatever
+    //    happens below.
+    const std::string final_dir = snapshots_.root() + "/" + SnapshotStore::DirName(meta->last_included_index);
+    fs::remove_all(final_dir, ec);
+    if ((sync && !filesync::SyncDir(dir)) || std::rename(dir.c_str(), final_dir.c_str()) != 0 ||
+        (sync && !filesync::SyncDir(snapshots_.root()))) {
+        std::fprintf(stderr, "snapshot %llu from leader: cannot move it into place\n",
+                     static_cast<unsigned long long>(req.last_included_index));
+        return false;
+    }
+    // 2. The log, then the state machine.
+    if (!install_snapshot(state_, meta->last_included_index, meta->last_included_term)) return true;
+    RewriteLogOrDie("installing a snapshot");
+    LoadEngineFrom(LoadedSnapshot{final_dir, *meta});
+    last_applied_seq_ = meta->dedup;
+    snapshot_index_ = meta->last_included_index;
+    NodeCounters::Add(counters_.snapshots_installed);
+    snapshots_.Prune(2);
+    std::fprintf(stderr, "raft node %u: installed snapshot %llu from the leader\n",
+                 static_cast<unsigned>(state_.self_id), static_cast<unsigned long long>(meta->last_included_index));
+    return true;
 }
 
 bool PersistentRaftNode::TakeSnapshot(std::uint64_t keep_entries) {
@@ -105,14 +232,12 @@ bool PersistentRaftNode::TakeSnapshot(std::uint64_t keep_entries) {
 
     // Only now, with the snapshot durable, may the log before it go.
     const LogIndex through = index > keep_entries ? index - keep_entries : 0;
-    bool ok = true;
     if (through > state_.log.base_index()) {
         state_.log.compact_through(through);
-        ok = log_store_.Rewrite(state_.log);
-        RefreshDurableIndex();
+        RewriteLogOrDie("compacting the log after a snapshot");
     }
     snapshots_.Prune(2);
-    return ok;
+    return true;
 }
 
 bool PersistentRaftNode::PersistTermVoteIfChanged(
@@ -246,6 +371,10 @@ PersistentRaftNode::DurableResult PersistentRaftNode::Handle(
     RefreshDurableIndex();
 
     ApplyCommitted(result.to_apply);
+
+    if (result.snapshot_chunk_accepted) {  // M5
+        TakeSnapshotChunk(std::get<Received<InstallSnapshotRequest>>(event).message, result);
+    }
 
     return DurableResult{std::move(result), /*persisted=*/true};
 }

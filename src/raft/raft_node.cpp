@@ -1,6 +1,10 @@
 #include "raft/raft_node.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <algorithm>
+#include <fstream>
+#include <filesystem>
 
 #include <chrono>
 #include <thread>
@@ -17,6 +21,11 @@ RaftNode::RaftNode(RaftNodeConfig config)
                       config.election_timer_seed),
       transport_(config.self_id, config.listen_port, config.peers,
                 [this](NodeId from, const Message& msg) { OnMessage(from, msg); }) {
+    // M5, test knob: KV_SNAPSHOT_THRESHOLD / KV_SNAPSHOT_KEEP override the
+    // config, so the chaos tests can make server processes snapshot (and
+    // install snapshots) far more often than the defaults would.
+    if (const char* v = std::getenv("KV_SNAPSHOT_THRESHOLD")) config_.snapshot_threshold_entries = std::strtoull(v, nullptr, 10);
+    if (const char* v = std::getenv("KV_SNAPSHOT_KEEP")) config_.snapshot_keep_entries = std::strtoull(v, nullptr, 10);
     node_.SetSnapshotPolicy(config_.snapshot_threshold_entries, config_.snapshot_keep_entries);  // M5
 }
 
@@ -94,10 +103,17 @@ void RaftNode::SendTo(NodeId to, const Message& message) {
         transport_.Send(to, stamped);
         return;
     }
+    if (std::holds_alternative<InstallSnapshotRequest>(message)) {
+        NodeCounters::Add(node_.counters().snapshot_chunks_sent);
+    }
     transport_.Send(to, message);
 }
 
 void RaftNode::DispatchAndSend(const HandleResult& result) {
+    // M5: a follower the log can no longer bring up to date gets a snapshot.
+    for (const NodeId peer : result.snapshot_needed) {
+        if (transfers_.count(peer) == 0) StartSnapshotTransferLocked(peer);
+    }
     for (const auto& out : result.messages) {
         if (out.to == kBroadcast) {
             for (const auto& [peer_id, addr] : config_.peers) {
@@ -121,6 +137,13 @@ void RaftNode::ResetElectionTimerIfWarranted(const Event& event, const HandleRes
     if (const auto* ae = std::get_if<Received<AppendEntriesRequest>>(&event)) {
         if (ae->message.term == node_.state().current_term &&
             node_.state().role == Role::kFollower) {
+            election_timer_.reset(LocalNow());
+            return;
+        }
+    }
+    // M5: a snapshot chunk from the current leader counts the same way.
+    if (const auto* is = std::get_if<Received<InstallSnapshotRequest>>(&event)) {
+        if (is->message.term == node_.state().current_term && node_.state().role == Role::kFollower) {
             election_timer_.reset(LocalNow());
             return;
         }
@@ -162,6 +185,9 @@ void RaftNode::UpdateKnownLeader(const Event& event, const HandleResult& result)
             }
         }
     }
+    if (const auto* received = std::get_if<Received<InstallSnapshotRequest>>(&event)) {
+        if (result.snapshot_chunk_accepted) known_leader_ = received->message.leader_id;  // M5
+    }
 }
 
 AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
@@ -174,7 +200,14 @@ AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
 
     const auto it = state.next_index.find(peer);
     const auto m = state.match_index.find(peer);
-    if (it != state.next_index.end() && m != state.match_index.end() &&
+    if (it != state.next_index.end() && it->second <= state.log.base_index()) {
+        // M5: this peer needs entries the log no longer holds, and gets a
+        // snapshot instead. The heartbeat is an empty request at index 0:
+        // it always passes the follower's log check, and its reply (match 0)
+        // moves nothing.
+        req.prev_log_index = 0;
+        req.prev_log_term = 0;
+    } else if (it != state.next_index.end() && m != state.match_index.end() &&
         state.in_flight.count(peer) > 0) {
         // M3c follow-up: a request with entries is in flight to this peer.
         // Resending that batch in every heartbeat sent each entry 1.5x on
@@ -192,6 +225,9 @@ AppendEntriesRequest RaftNode::BuildHeartbeatFor(NodeId peer) {
         if (now - p.since >= 2 * config_.heartbeat_interval) {
             p.since = now;  // the next resend, if needed, after another wait
             req = build_append_entries(state, it->second);
+        } else if (m->second < state.log.base_index()) {
+            req.prev_log_index = 0;  // M5: the term at match_index is compacted away
+            req.prev_log_term = 0;
         } else {
             req.prev_log_index = m->second;
             req.prev_log_term = state.log.term_at(m->second);
@@ -227,7 +263,11 @@ void RaftNode::OnMessage(NodeId from, const Message& message) {
         }
         ResetElectionTimerIfWarranted(event, durable.result);
         UpdateKnownLeader(event, durable.result);
+        if (const auto* snap = std::get_if<Received<InstallSnapshotResponse>>(&event)) {
+            OnSnapshotResponseLocked(from, snap->message);  // M5: before a new transfer may start below
+        }
         if (durable.result.became_leader) {
+            transfers_.clear();  // M5: nothing carries over from an earlier term
             // ReadIndex: acks from earlier terms prove nothing about this one.
             read_rounds_.ResetAcks();
             // Flag #2 fix: a new leader immediately appends an entry of its
@@ -280,6 +320,97 @@ std::vector<std::pair<NodeId, AppendEntriesRequest>> RaftNode::StartReadRoundLoc
     return out;
 }
 
+void RaftNode::StartSnapshotTransferLocked(NodeId peer) {
+    namespace fs = std::filesystem;
+    auto snap = node_.LatestSnapshot();
+    if (!snap) {
+        std::fprintf(stderr, "raft node %u: peer %u needs a snapshot and there is none\n",
+                     static_cast<unsigned>(config_.self_id), static_cast<unsigned>(peer));
+        return;
+    }
+    SnapshotTransfer t;
+    for (const SnapshotFile& f : snap->meta.files) t.files.push_back(f.name);
+    t.files.push_back("MANIFEST");  // last: the follower installs on it
+    const std::uint64_t chunk = std::max<std::uint64_t>(1, config_.snapshot_chunk_bytes);
+    for (std::size_t i = 0; i < t.files.size(); ++i) {
+        std::error_code ec;
+        const std::uint64_t size = i + 1 < t.files.size()
+                                       ? snap->meta.files[i].size
+                                       : static_cast<std::uint64_t>(fs::file_size(snap->dir + "/MANIFEST", ec));
+        if (ec) return;
+        std::uint64_t offset = 0;
+        do {  // at least one chunk per file, even an empty one
+            const std::uint64_t length = std::min(chunk, size - offset);
+            t.chunks.push_back(SnapshotTransfer::Chunk{i, offset, length, offset + length == size});
+            offset += length;
+        } while (offset < size);
+    }
+    t.snap = std::move(*snap);
+    transfers_[peer] = std::move(t);
+    SendSnapshotChunkLocked(peer, 0);
+}
+
+void RaftNode::SendSnapshotChunkLocked(NodeId peer, std::uint64_t seq) {
+    auto it = transfers_.find(peer);
+    if (it == transfers_.end()) return;
+    SnapshotTransfer& t = it->second;
+    if (seq >= t.chunks.size()) seq = 0;  // the follower lost track: start over
+    const SnapshotTransfer::Chunk& c = t.chunks[seq];
+    InstallSnapshotRequest req;
+    req.term = node_.state().current_term;
+    req.leader_id = config_.self_id;
+    req.last_included_index = t.snap.meta.last_included_index;
+    req.last_included_term = t.snap.meta.last_included_term;
+    req.seq = seq;
+    req.file_name = t.files[c.file];
+    req.file_done = c.file_done;
+    req.done_all = seq + 1 == t.chunks.size();
+    req.data.resize(c.length);
+    std::ifstream in(t.snap.dir + "/" + req.file_name, std::ios::binary);
+    in.seekg(static_cast<std::streamoff>(c.offset));
+    in.read(req.data.data(), static_cast<std::streamsize>(c.length));
+    if (!in || static_cast<std::uint64_t>(in.gcount()) != c.length) {
+        // The snapshot was pruned (two newer ones exist): send the newest.
+        transfers_.erase(it);
+        StartSnapshotTransferLocked(peer);
+        return;
+    }
+    t.in_flight_seq = seq;
+    t.sent_at = LocalNow();
+    SendTo(peer, req);
+}
+
+void RaftNode::OnSnapshotResponseLocked(NodeId from, const InstallSnapshotResponse& resp) {
+    const RaftState& st = node_.state();
+    auto it = transfers_.find(from);
+    if (st.role != Role::kLeader || resp.term != st.current_term || it == transfers_.end()) return;
+    SnapshotTransfer& t = it->second;
+    // Only the reply to the chunk in flight moves the transfer: late copies
+    // of earlier replies would otherwise send chunks twice.
+    if (resp.last_included_index != t.snap.meta.last_included_index || resp.seq != t.in_flight_seq) return;
+    if (resp.installed) {
+        transfers_.erase(it);  // the core has moved next_index past it
+        return;
+    }
+    SendSnapshotChunkLocked(from, resp.next_seq);
+}
+
+void RaftNode::MaintainSnapshotTransfersLocked(TimePoint now) {
+    // A peer whose next entry is compacted away may never send the rejection
+    // that would report it: if its last request was lost while it was down,
+    // it is still "in flight", and heartbeats to it (at index 0, see
+    // BuildHeartbeatFor) always succeed. So look, every heartbeat round.
+    const RaftState& st = node_.state();
+    for (const auto& [peer, next] : st.next_index) {
+        if (next <= st.log.base_index() && transfers_.count(peer) == 0) StartSnapshotTransferLocked(peer);
+    }
+    std::vector<std::pair<NodeId, std::uint64_t>> stalled;
+    for (const auto& [peer, t] : transfers_) {
+        if (now - t.sent_at >= 10 * config_.heartbeat_interval) stalled.emplace_back(peer, t.in_flight_seq);
+    }
+    for (const auto& [peer, seq] : stalled) SendSnapshotChunkLocked(peer, seq);
+}
+
 bool RaftNode::ReadBarrierPassedLocked() const {
     const RaftState& state = node_.state();
     return have_barrier_ && state.role == Role::kLeader && state.current_term == barrier_term_ &&
@@ -316,6 +447,11 @@ void RaftNode::DrivingLoop() {
             } else if (election_timer_.has_expired(now)) {
                 maybe_election_timeout = true;
             }
+            if (node_.state().role == Role::kLeader) {
+                MaintainSnapshotTransfersLocked(now);  // M5
+            } else {
+                transfers_.clear();
+            }
             for (const auto& [peer_id, req] : heartbeats) SendTo(peer_id, req);  // M3c: in order
         }
 
@@ -334,6 +470,7 @@ void RaftNode::DrivingLoop() {
                         // right here, on the timeout, not on a vote response.
                         // It needs the same new-leader steps as OnMessage.
                         if (durable.result.became_leader) {
+                            transfers_.clear();  // M5
                             read_rounds_.ResetAcks();
                             noop_to_send = AppendLeaderNoopLocked();
                         }

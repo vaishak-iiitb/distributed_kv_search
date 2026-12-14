@@ -87,6 +87,9 @@ public:
     bool TakeSnapshot(std::uint64_t keep_entries);
     LogIndex snapshot_index() const { return snapshot_index_; }
 
+    // M5, leader side: the newest complete snapshot, to send to a follower.
+    std::optional<LoadedSnapshot> LatestSnapshot() const { return snapshots_.LoadLatest(); }
+
     // M5: take a snapshot (TakeSnapshot(keep_entries)) as soon as
     // `threshold_entries` entries have been applied since the last one,
     // right where they are applied. 0 (the default) = never.
@@ -107,6 +110,16 @@ private:
     void ApplyPutIfNewer(const Command& cmd);
 
     void RestoreFromSnapshot();
+    // M5: the KV engine becomes exactly `snap`'s SSTables (old engine files
+    // in kv_data_dir are deleted first). Aborts if it cannot be done.
+    void LoadEngineFrom(const LoadedSnapshot& snap);
+    // M5, follower side: stores one InstallSnapshot chunk and fills in the
+    // reply the core queued. On the last chunk, installs the snapshot.
+    void TakeSnapshotChunk(const InstallSnapshotRequest& req, HandleResult& result);
+    bool InstallStagedSnapshot(const InstallSnapshotRequest& req);
+    // M5: rewrites the log file after the in-memory log's base moved; aborts
+    // on failure (appends would otherwise land at the wrong indexes).
+    void RewriteLogOrDie(const char* why);
 
     RaftState state_;
     TermVoteStore term_store_;
@@ -117,6 +130,17 @@ private:
     LogIndex snapshot_index_ = 0;  // M5: newest snapshot (0 = none)
     std::uint64_t snapshot_threshold_ = 0;
     std::uint64_t snapshot_keep_ = 0;
+
+    // M5: the snapshot being received from a leader, staged in
+    // <kv_data_dir>/snapshots/incoming. Volatile: after a restart the leader
+    // is told to start again from chunk 0.
+    struct Incoming {
+        bool active = false;
+        LogIndex index = 0;
+        Term term = 0;
+        std::uint64_t next_seq = 0;
+    };
+    Incoming incoming_;
 
     // Step 9a: last applied sequence number per client. Rebuilt by
     // replaying the log; M5: also saved in each snapshot, since the log

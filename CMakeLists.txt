@@ -164,6 +164,10 @@ add_executable(snapshot_test test/unit/raft/snapshot_test.cpp)
 target_link_libraries(snapshot_test PRIVATE raft)
 add_test(NAME snapshot_test COMMAND snapshot_test)
 
+add_executable(snapshot_install_test test/integration/snapshot_install_test.cpp)
+target_link_libraries(snapshot_install_test PRIVATE raft)
+add_test(NAME snapshot_install_test COMMAND snapshot_install_test)
+
 add_executable(log_growth_test test/integration/log_growth_test.cpp)
 target_link_libraries(log_growth_test PRIVATE raft)
 add_test(NAME log_growth_test COMMAND log_growth_test)

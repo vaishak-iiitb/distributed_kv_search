@@ -52,8 +52,16 @@ for t in network_partition node_kill; do
     field() { echo "$line" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
     verdict=$(echo "$line" | sed -n 's/.*-> //p')
     [ -n "$verdict" ] || verdict="(no summary; see $out/stdout.txt)"
+    # M5: with KV_SNAPSHOT_THRESHOLD set (inherited by in-process nodes and
+    # server processes alike) the row says so, with the snapshot installs the
+    # nodes logged.
+    label=$t
+    if [ -n "${KV_SNAPSHOT_THRESHOLD:-}" ]; then
+        installs=$(cat "$out/stdout.txt" "$out"/logs/*.log 2>/dev/null | grep -c "installed snapshot")
+        label="$t (KV_SNAPSHOT_THRESHOLD=$KV_SNAPSHOT_THRESHOLD KV_SNAPSHOT_KEEP=${KV_SNAPSHOT_KEEP:-default}, $installs installs)"
+    fi
     printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
-        "$(date -u '+%Y-%m-%d %H:%M')" "$COMMIT" "$TREE" "$t" "$SEED" "$DURATION" \
+        "$(date -u '+%Y-%m-%d %H:%M')" "$COMMIT" "$TREE" "$label" "$SEED" "$DURATION" \
         "$(field faults)" "$(field ops)" "$(field ambiguous)" "$verdict" "$rc" >> "$DOC"
     echo "$t seed $SEED: $verdict (exit $rc) -> $out"
     [ "$rc" -gt "$worst" ] && worst=$rc

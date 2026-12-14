@@ -39,6 +39,20 @@ bool candidate_log_is_at_least_as_up_to_date(Term candidate_last_log_term,
 
 namespace {
 
+// M5: the next request to `peer`, starting at `next`: a batch of entries,
+// or, if `next` is at or below the log's base, a note that only a snapshot
+// can bring the peer up to date (the caller sends one).
+void send_from(RaftState& state, NodeId peer, LogIndex next, HandleResult& result) {
+    if (next <= state.log.base_index()) {
+        result.snapshot_needed.push_back(peer);
+        return;
+    }
+    AppendEntriesRequest req = build_append_entries(state, next);
+    state.in_flight_end[peer] = req.prev_log_index + req.entries.size();
+    result.messages.push_back(Outgoing{peer, std::move(req)});
+    state.in_flight.insert(peer);
+}
+
 std::size_t majority(std::size_t cluster_size) {
     return cluster_size / 2 + 1;
 }
@@ -307,12 +321,7 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
     if ((!resp.success || advanced) && answers_in_flight) {
         state.in_flight.erase(from);
         state.in_flight_end.erase(from);
-        if (next <= state.log.last_index()) {
-            AppendEntriesRequest req = build_append_entries(state, next);
-            state.in_flight_end[from] = req.prev_log_index + req.entries.size();
-            result.messages.push_back(Outgoing{from, std::move(req)});
-            state.in_flight.insert(from);
-        }
+        if (next <= state.log.last_index()) send_from(state, from, next, result);
     }
 
     // Step 7: recompute after every successful ack — a majority might
@@ -324,7 +333,65 @@ HandleResult on_append_entries_response(RaftState& state, NodeId from,
     return result;
 }
 
+// Phase 5 (M5). Only the term rules live here; the chunk itself is the
+// caller's (see HandleResult::snapshot_chunk_accepted).
+HandleResult on_install_snapshot_request(RaftState& state, const InstallSnapshotRequest& req) {
+    HandleResult result;
+    maybe_update_term(state, req.term);
+    InstallSnapshotResponse resp;
+    resp.term = state.current_term;
+    resp.last_included_index = req.last_included_index;
+    resp.seq = req.seq;
+    if (req.term < state.current_term) {
+        result.messages.push_back(Outgoing{req.leader_id, resp});  // the sender learns it is stale
+        return result;
+    }
+    if (state.role == Role::kCandidate) {
+        state.role = Role::kFollower;
+        state.votes_received.clear();
+    }
+    result.snapshot_chunk_accepted = true;
+    result.messages.push_back(Outgoing{req.leader_id, resp});
+    return result;
+}
+
+// M5. Only a reply saying the snapshot is installed concerns the core; the
+// chunk-by-chunk transfer is the caller's.
+HandleResult on_install_snapshot_response(RaftState& state, NodeId from,
+                                          const InstallSnapshotResponse& resp,
+                                          std::size_t cluster_size) {
+    HandleResult result;
+    if (maybe_update_term(state, resp.term).stepped_down) return result;
+    if (state.role != Role::kLeader || resp.term != state.current_term || !resp.installed) return result;
+
+    LogIndex& next = state.next_index[from];  // 0 if never heard of: raised below
+    LogIndex& match = state.match_index[from];
+    // The follower's state machine is the snapshot: its log matches ours
+    // through last_included_index (entries up to there are committed).
+    const LogIndex acked = std::min(resp.last_included_index, state.log.last_index());
+    if (acked > match) match = acked;
+    if (next < match + 1) next = match + 1;
+    state.in_flight.erase(from);
+    state.in_flight_end.erase(from);
+    if (next <= state.log.last_index()) send_from(state, from, next, result);
+    maybe_advance_leader_commit(state, cluster_size, result);
+    return result;
+}
+
 }  // namespace
+
+bool install_snapshot(RaftState& state, LogIndex index, Term term) {
+    if (index <= state.commit_index) return false;
+    if (index > state.log.base_index() && index <= state.log.last_index() &&
+        state.log.term_at(index) == term) {
+        state.log.compact_through(index);  // Raft §7: keep the entries after it
+    } else {
+        state.log.reset(index, term);
+    }
+    state.commit_index = index;
+    state.last_applied = index;
+    return true;
+}
 
 HandleResult handle(RaftState& state, NodeId from, const Event& event,
                     std::size_t cluster_size) {
@@ -341,6 +408,10 @@ HandleResult handle(RaftState& state, NodeId from, const Event& event,
                                                 cluster_size);
             } else if constexpr (std::is_same_v<T, Received<AppendEntriesRequest>>) {
                 return on_append_entries(state, ev.message);
+            } else if constexpr (std::is_same_v<T, Received<InstallSnapshotRequest>>) {
+                return on_install_snapshot_request(state, ev.message);
+            } else if constexpr (std::is_same_v<T, Received<InstallSnapshotResponse>>) {
+                return on_install_snapshot_response(state, from, ev.message, cluster_size);
             } else {
                 return on_append_entries_response(state, from, ev.message,
                                                   cluster_size);
@@ -394,10 +465,7 @@ ProposeResult propose(RaftState& state, std::string command) {
     if (every_peer_known) {
         for (const auto& [peer, next] : state.next_index) {
             if (state.in_flight.count(peer) > 0 || next > new_index) continue;
-            AppendEntriesRequest req = build_append_entries(state, next);
-            state.in_flight_end[peer] = req.prev_log_index + req.entries.size();
-            result.to_send.messages.push_back(Outgoing{peer, std::move(req)});
-            state.in_flight.insert(peer);
+            send_from(state, peer, next, result.to_send);
         }
     } else {
         // Right after an election, before every peer has replied once, the

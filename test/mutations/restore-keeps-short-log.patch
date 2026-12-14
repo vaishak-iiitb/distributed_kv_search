@@ -1,11 +1,11 @@
---- a/src/raft/persistent_node.cpp	2026-12-14 02:21:03
-+++ b/src/raft/persistent_node.cpp	2026-12-14 02:21:03
-@@ -78,7 +78,7 @@
+--- a/src/raft/persistent_node.cpp	2026-12-14 11:14:09
++++ b/src/raft/persistent_node.cpp	2026-12-14 11:14:09
+@@ -61,7 +61,7 @@
      // majority of followers stored even if its own copy was not yet durable
      // (M3b), so a crash can lose its log tail but not the snapshot. Entries up
      // to the snapshot are then known only through it.
 -    if (state_.log.last_index() < meta.last_included_index) {
 +    if (false && state_.log.last_index() < meta.last_included_index) {  // MUTATION: keeps a log that ends before the snapshot
          state_.log.reset(meta.last_included_index, meta.last_included_term);
-         if (!log_store_.Rewrite(state_.log)) {
-             std::fprintf(stderr, "raft log: rewrite after restoring snapshot %llu failed\n",
+         RewriteLogOrDie("restoring a snapshot past the log's end");
+     } else if (meta.last_included_index > state_.log.base_index() &&

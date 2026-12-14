@@ -1,0 +1,28 @@
+--- a/src/raft/persistent_node.cpp	2026-12-14 11:13:46
++++ b/src/raft/persistent_node.cpp	2026-12-14 11:13:46
+@@ -221,19 +221,18 @@
+     meta.last_included_term = state_.log.term_at(index);
+     meta.dedup = last_applied_seq_;
+     const bool sync = RaftFsyncEnabled();
++    // MUTATION: the log is compacted before the snapshot is durable.
++    const LogIndex through = index > keep_entries ? index - keep_entries : 0;
++    if (through > state_.log.base_index()) {
++        state_.log.compact_through(through);
++        RewriteLogOrDie("compacting the log after a snapshot");
++    }
+     const bool made = snapshots_.Create(meta, [&](const std::string& dir, std::vector<std::string>* names) {
+         return kv_engine_->Checkpoint(dir, sync, names);
+     });
+     if (!made) return false;
+     snapshot_index_ = index;
+     NodeCounters::Add(counters_.snapshots_taken);
+-
+-    // Only now, with the snapshot durable, may the log before it go.
+-    const LogIndex through = index > keep_entries ? index - keep_entries : 0;
+-    if (through > state_.log.base_index()) {
+-        state_.log.compact_through(through);
+-        RewriteLogOrDie("compacting the log after a snapshot");
+-    }
+     snapshots_.Prune(2);
+     return true;
+ }

@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
@@ -377,6 +378,36 @@ void test_restart_with_snapshot_and_uncompacted_log() {
     RemoveAll();
 }
 
+// The log may be compacted only once a snapshot covering it is durable.
+// Here no snapshot can be written (`snapshots` is a plain file), so the
+// log must keep every entry, and a restart must still have every write.
+void test_failed_snapshots_never_compact_the_log() {
+    kNodes = 1;
+    kBasePort = 46504;
+    RemoveAll();
+    fs::create_directories(PathFor(0, ".kv"));
+    std::ofstream(fs::path(PathFor(0, ".kv")) / "snapshots") << "not a directory";
+    std::vector<std::unique_ptr<raft::RaftNode>> nodes;
+    StartAll(nodes);
+    CHECK(WaitForLeader(nodes).has_value());
+    CHECK(WriteKeys(*nodes[0], 300, 4) == 300);
+    CHECK(nodes[0]->Counters().snapshots_taken.load() == 0);
+    StopAll(nodes);
+    {
+        raft::PersistedLogStore store(PathFor(0, ".log"));
+        const std::size_t entries = store.Replay([](raft::Term, const std::string&) {});
+        std::printf("snapshots failing: log base %llu, %zu entries\n",
+                    static_cast<unsigned long long>(store.base_index()), entries);
+        CHECK(store.base_index() == 0);
+        CHECK(entries >= 300);
+    }
+    StartAll(nodes);
+    CHECK(WaitForLeader(nodes).has_value());
+    CHECK(CountMissingFromLeader(*nodes[0], 300) == 0);
+    StopAll(nodes);
+    RemoveAll();
+}
+
 }  // namespace
 
 int main() {
@@ -387,6 +418,7 @@ int main() {
     test_three_nodes_logs_stay_short();
     test_restart_with_log_ending_before_the_snapshot();
     test_restart_with_snapshot_and_uncompacted_log();
+    test_failed_snapshots_never_compact_the_log();
     if (g_failures == 0) {
         std::printf("log_growth_test: all checks passed\n");
         return 0;

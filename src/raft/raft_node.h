@@ -46,10 +46,15 @@ struct RaftNodeConfig {
     // applies them, under its lock) checkpoints its KV
     // engine at last_applied and drops its log up to `snapshot_keep_entries`
     // entries before that point (the tail lets a follower that is a little
-    // behind catch up from the log). 0 = never snapshot, the log grows
-    // forever (as before M5).
-    std::uint64_t snapshot_threshold_entries = 0;
+    // behind catch up from the log). A follower that needs entries the
+    // leader has compacted away gets a snapshot (InstallSnapshot). 0 = never
+    // snapshot: the log grows forever, as before M5.
+    std::uint64_t snapshot_threshold_entries = 10000;
     std::uint64_t snapshot_keep_entries = 1000;
+    // M5: InstallSnapshot sends a snapshot's files in chunks of at most this
+    // many bytes, one chunk in flight per follower; a chunk unanswered for
+    // ten heartbeat intervals is sent again.
+    std::size_t snapshot_chunk_bytes = 1u << 20;
 };
 
 class RaftNode {
@@ -156,6 +161,12 @@ private:
     void UpdateKnownLeader(const Event& event, const HandleResult& result);
     AppendEntriesRequest BuildHeartbeatFor(NodeId peer);
 
+    // M5, leader side of InstallSnapshot. All under node_mutex_.
+    void StartSnapshotTransferLocked(NodeId peer);
+    void SendSnapshotChunkLocked(NodeId peer, std::uint64_t seq);
+    void OnSnapshotResponseLocked(NodeId from, const InstallSnapshotResponse& resp);
+    void MaintainSnapshotTransfersLocked(TimePoint now);
+
     // Flag #2 fix. Caller must hold node_mutex_.
     // Appends the new-term no-op and records it as the read barrier; returns
     // the messages to broadcast (empty if the append failed).
@@ -224,6 +235,22 @@ private:
         TimePoint since;
     };
     std::map<NodeId, PeerProgress> peer_progress_;
+
+    // M5: a snapshot being sent to each follower that needs one.
+    struct SnapshotTransfer {
+        LoadedSnapshot snap;
+        struct Chunk {
+            std::size_t file = 0;  // index into files
+            std::uint64_t offset = 0;
+            std::uint64_t length = 0;
+            bool file_done = false;
+        };
+        std::vector<std::string> files;  // the SSTables, then MANIFEST
+        std::vector<Chunk> chunks;
+        std::uint64_t in_flight_seq = 0;
+        TimePoint sent_at;
+    };
+    std::map<NodeId, SnapshotTransfer> transfers_;
 
     // Clock skew (test only): this node's view of "now" for its timers.
     TimePoint LocalNow() const;

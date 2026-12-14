@@ -1,0 +1,12 @@
+--- a/src/raft/state_machine.cpp	2026-12-14 11:13:46
++++ b/src/raft/state_machine.cpp	2026-12-14 11:13:46
+@@ -382,8 +382,7 @@
+ 
+ bool install_snapshot(RaftState& state, LogIndex index, Term term) {
+     if (index <= state.commit_index) return false;
+-    if (index > state.log.base_index() && index <= state.log.last_index() &&
+-        state.log.term_at(index) == term) {
++    if (index > state.log.base_index() && index <= state.log.last_index()) {  // MUTATION: no term check
+         state.log.compact_through(index);  // Raft §7: keep the entries after it
+     } else {
+         state.log.reset(index, term);
